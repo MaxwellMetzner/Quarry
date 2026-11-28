@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Transfer · VidEO</title><link rel="stylesheet" href="ui.css"></head>
+<body class="transfer"><header><span class="brand"><i aria-hidden="true"></i>VidEO</span>
+  <a href="history.html" target="_blank">Downloads</a></header>
+<main><p class="eyebrow" id="kind">Video download</p><h1 id="title">Opening transfer…</h1>
+  <label id="quality-row" hidden>Quality <select id="quality"></select></label>
+  <p id="status" role="status"></p><progress id="progress" hidden></progress>
+  <div class="controls"><button id="start" hidden>Download</button>
+    <button id="pause" class="quiet" hidden>Pause</button><button id="native" class="quiet" hidden>Use yt-dlp</button></div>
+  <div id="setup" hidden><p>From the project folder, install the local helper with Python 3.11 or newer.</p>
+    <code>python -m pip install -U yt-dlp</code><code id="install"></code>
+    <p>Install FFmpeg for separate audio and video tracks. Then try the download again.</p></div>
+</main><script type="module" src="transfer.js"></script></body></html>

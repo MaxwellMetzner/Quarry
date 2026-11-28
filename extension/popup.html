@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VidEO · Page scan</title><link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+  <header><span class="brand"><i aria-hidden="true"></i>VidEO</span><span id="site"></span></header>
+  <main>
+    <div class="heading"><h1>Page videos</h1><button id="rescan" class="quiet">Scan again</button></div>
+    <p id="status" role="status">Scanning this page…</p>
+    <div id="results"></div>
+    <p id="notice" role="status" hidden></p>
+  </main>
+  <footer class="controls"><button class="text-button" id="extractor" hidden>Try site extractor</button>
+    <a href="history.html" target="_blank">Downloads</a></footer>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

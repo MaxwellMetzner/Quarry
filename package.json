@@ -1,0 +1,13 @@
+{
+  "name": "video-page-downloader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/media.test.js",
+    "test:browser": "node tests/browser.js"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
+  }
+}
