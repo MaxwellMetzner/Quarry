@@ -11,7 +11,7 @@ export function startPicker(token) {
   shadow.append(box);
   if (self === top) {
     const hint = document.createElement("div");
-    hint.textContent = "VidEO · Click a player, then reopen VidEO · Esc to cancel";
+    hint.textContent = "VidEO · Click a player to see its downloads · Esc to cancel";
     hint.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);background:#183c32;color:white;padding:8px 14px;border-radius:6px;font:600 14px system-ui";
     shadow.append(hint);
   }

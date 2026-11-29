@@ -6,6 +6,7 @@ import { scanTab } from "./scan.js";
 import { requestPlayback } from "./playback.js";
 
 const $ = id => document.getElementById(id);
+const sourceTabId = Number(location.hash.match(/^#tab=(\d+)$/)?.[1]);
 let tab, scanning, inspected, pageState = {}, browserItems = [];
 const choices = new Map();
 const optionId = item => JSON.stringify([item.kind, item.url, item.variantUrl, item.audioUrls, item.bitrate]);
@@ -26,7 +27,7 @@ async function openTransfer(kind, url, title, selection = {}) {
   const key = "job:" + id;
   await chrome.storage.session.set({ [key]: { id, kind, url, title, page: sourcePage(tab.url, tab.title),
     created: Date.now(), state: "new", ...selection } });
-  try { await chrome.tabs.create({ url: chrome.runtime.getURL("transfer.html") + "#" + id }); }
+  try { await chrome.tabs.create({ windowId: tab.windowId, url: chrome.runtime.getURL("transfer.html") + "#" + id }); }
   catch (error) { await chrome.storage.session.remove(key); throw error; }
 }
 function startInspected() {
@@ -157,7 +158,8 @@ async function scan() {
   $("status").textContent = "Scanning this page…";
   $("notice").hidden = true;
   try {
-    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    tab = Number.isInteger(sourceTabId) ? await chrome.tabs.get(sourceTabId) :
+      (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
     if (!tab || !/^https?:\/\//.test(tab.url || "")) throw new Error("Open a website with a video to scan it.");
     $("site").textContent = new URL(tab.url).hostname;
     $("extractor").hidden = false;
@@ -249,4 +251,11 @@ async function inspectSite(authenticated = false) {
 $("extractor").onclick = () => inspectSite();
 $("cookie-retry").onclick = () => inspectSite(true);
 $("install").textContent = "python native/install.py " + chrome.runtime.id;
+if (Number.isInteger(sourceTabId)) {
+  document.body.classList.add("detached");
+  chrome.tabs.onRemoved.addListener(id => { if (id === sourceTabId) window.close(); });
+  chrome.tabs.onUpdated.addListener((id, change) => {
+    if (id === sourceTabId && (change.url || change.status === "loading")) window.close();
+  });
+}
 scan();

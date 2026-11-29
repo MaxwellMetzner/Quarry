@@ -8,6 +8,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 .popup { width: 420px; }
+.popup.detached { width: 100%; }
 .popup main { padding:14px 16px 10px; }
 .popup header { padding:10px 16px; }
 .popup footer { position:sticky; bottom:0; padding:8px 16px; background:var(--paper); border-top:1px solid var(--border); }

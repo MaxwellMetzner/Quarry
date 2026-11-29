@@ -33,6 +33,7 @@ function update(tabId, action) {
     if (badge(next) !== badge(old)) {
       await chrome.action.setBadgeText({ tabId, text: badge(next) }).catch(() => {});
     }
+    return next;
   });
   pending.set(key, work);
   work.catch(error => console.warn("Could not update tab media", error.message))
@@ -54,6 +55,19 @@ async function installMode(tabId, func, token, documentIds) {
 }
 const endPicker = () => globalThis.vidEoEndPick?.();
 const endWatch = () => globalThis.vidEoStopWatch?.();
+const popupUrl = chrome.runtime.getURL("popup.html");
+
+async function showPickedPlayer(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.active || !(await chrome.windows.get(tab.windowId)).focused) return;
+  try {
+    await chrome.action.openPopup({ windowId: tab.windowId });
+  } catch {
+    // Unpacked extensions on Chrome 120–126 cannot open the toolbar popup.
+    await chrome.windows.create({ type: "popup", focused: true, width: 450, height: 590,
+      url: popupUrl + "#tab=" + tabId });
+  }
+}
 
 chrome.webRequest.onResponseStarted.addListener(details => {
   if (details.tabId < 0) return;
@@ -93,7 +107,7 @@ chrome.webNavigation.onReferenceFragmentUpdated.addListener(routeChanged);
 chrome.tabs.onRemoved.addListener(id => update(id, () => null));
 
 chrome.runtime.onMessage.addListener((m, sender, respond) => {
-  const popup = sender.url === chrome.runtime.getURL("popup.html");
+  const popup = sender.url?.split("#")[0] === popupUrl;
   const fromPage = sender.tab?.id >= 0 && sender.documentId && /^https?:/.test(sender.url);
   if (!(popup && ["pick", "clearPick", "probe", "armWatch", "stopWatch"].includes(m.action)) &&
       !(fromPage && ["finishPick", "watchedSource"].includes(m.action))) return;
@@ -112,12 +126,13 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
         return { ...s, watch: { token, found: [], baseline } };
       });
     } else if (m.action === "finishPick") {
-      await update(tabId, async s => {
+      const saved = await update(tabId, async s => {
         if (s.picker !== m.token) return;
         await inject(tabId, endPicker).catch(() => {});
         const selected = m.playerId ? { playerId: m.playerId, documentId: sender.documentId, frameId: sender.frameId, title: m.title } : s.selected;
         return { ...s, picker: null, selected, probe: null };
       });
+      if (saved && m.playerId) await showPickedPlayer(tabId);
     } else if (m.action === "clearPick") {
       await update(tabId, async s => {
         await inject(tabId, endPicker).catch(() => {});
@@ -143,7 +158,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.url !== chrome.runtime.getURL("popup.html") || message.action !== "direct") return;
+  if (sender.url?.split("#")[0] !== popupUrl || message.action !== "direct") return;
   (async () => {
     if (!/^https?:\/\//.test(message.url)) throw new Error("Invalid media address.");
     const id = await chrome.downloads.download({ url: message.url, ...(message.filename && { filename: message.filename }),

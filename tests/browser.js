@@ -39,6 +39,10 @@ async function toolbar(page, worker) {
     try { await worker.evaluate(() => chrome.action.openPopup()); return true; }
     catch (error) { if (!error.message.includes("Failed to open popup")) throw error; return false; }
   }, "Chrome toolbar availability");
+  return attachToolbar(page);
+}
+
+async function attachToolbar(page) {
   const cdp = await context.newCDPSession(page);
   const target = await poll(async () => (await cdp.send("Target.getTargets")).targetInfos.find(t => t.url.endsWith("/popup.html")), "toolbar popup");
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: false });
@@ -245,6 +249,10 @@ try {
     popup = await toolbar(players, worker);
     await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "player scan");
   }
+  async function readPickedResults() {
+    popup = await attachToolbar(players);
+    await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article.best")'), "automatic picker results");
+  }
   async function choose(title, quality) {
     await popup("(()=>{const s=[...document.querySelectorAll('article')].find(c=>c.querySelector('h2').textContent===" +
       JSON.stringify(title) + ").querySelector('select');s.selectedIndex=[...s.options].findIndex(o=>o.textContent.startsWith(" +
@@ -257,13 +265,15 @@ try {
   await players.keyboard.press("Escape");
   await poll(async () => !(await state())?.picker, "picker canceled");
   assert.ok(!(await state())?.selected);
+  assert.ok(await popupClosed());
   await scanPlayers();
   await popup("document.getElementById('pick').click();true");
   await poll(async () => (await state())?.picker && await popupClosed(), "second picker");
-  await players.locator("#target").click();
+  // Click the containing player element itself, to the right of its video and controls.
+  await players.locator('div[data-player][aria-label="My film"]').click({ position: { x: 520, y: 12 } });
   await poll(async () => (await state())?.selected, "chosen player");
   assert.ok(!await players.evaluate(() => window.chosenPlayed || window.otherPlayed));
-  await scanPlayers();
+  await readPickedResults();
   assert.equal(await popup("document.querySelector('article.best h2').textContent"), "My film");
   assert.match(await popup("document.querySelector('article.best .reason').textContent"), /player you picked/);
   await choose("My film", "360p");
@@ -308,12 +318,33 @@ try {
   await poll(async () => (await state())?.picker && await popupClosed(), "embedded picker");
   await embed.locator("#target").click();
   await poll(async () => (await state())?.selected?.frameId > 0, "selection in cross-origin frame");
-  await scanPlayers();
+  await readPickedResults();
   assert.equal(await popup("document.querySelector('article.best h2').textContent"), "My film");
   await popup("document.getElementById('play').click();true");
   await poll(() => popup("!document.getElementById('play').disabled"), "embedded playback");
   assert.equal(await embed.locator("#target").evaluate(() => !!window.chosenPlayed && !window.otherPlayed), true);
   assert.equal(await players.locator("#deferred").count(), 1);
+  // Exercise the separate results window on Chrome versions that reject openPopup.
+  await popup("document.getElementById('pick').click();true");
+  await poll(async () => (await state())?.picker && await popupClosed(), "fallback picker");
+  await worker.evaluate(() => {
+    const open = chrome.action.openPopup;
+    chrome.action.openPopup = () => {
+      chrome.action.openPopup = open;
+      throw new Error("Toolbar popup unavailable");
+    };
+  });
+  const fallbackOpened = context.waitForEvent("page", { predicate: p => p.url() === base + "/popup.html#tab=" + tabId });
+  await embed.locator("#target").click();
+  const fallback = await fallbackOpened;
+  await fallback.locator("article.best h2").waitFor();
+  assert.equal(await fallback.locator("article.best h2").textContent(), "My film");
+  await fallback.getByRole("button", { name: "Clear selection" }).click();
+  await poll(async () => !(await state())?.selected, "results window controls the source tab");
+  const fallbackClosed = fallback.waitForEvent("close");
+  await players.goto(origin + "/players");
+  await fallbackClosed;
+  console.log("Passed automatic toolbar reopening for page and embedded picks, Escape and separate-window fallback");
   console.log("Passed picker, scoped playback, group selection, selected download bytes and tab-specific watch badges");
   popup = await toolbar(mediaPage, worker);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "cookie retry scan");

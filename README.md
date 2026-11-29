@@ -12,7 +12,7 @@ The extension runs from the folder you selected. Keep that folder in place and r
 
 ## Choose a player
 
-- On pages with multiple videos, select **Pick a video**, hover over the player, and click its outline. Press **Esc** to cancel. Reopen VidEO to see the selected player's results first. **Play & scan this player** requests playback from that player. **Clear selection** restores the page-wide ranking.
+- On pages with multiple videos, select **Pick a video**, hover over the player, and click its outline. VidEO reopens immediately and shows that player's results first. When Chrome cannot open the toolbar popup, the same results appear in a small extension window. Press **Esc** while picking to cancel. **Play & scan this player** requests playback from that player. **Clear selection** restores the page-wide ranking.
 - **Watch while I press Play** closes the popup so you can operate the site yourself. The toolbar badge shows an ellipsis while waiting and a count as it discovers new media URLs in that tab. Reopen VidEO to see the marked results or select **Stop watching**. Navigating away or closing the tab ends the watch.
 - Sources declared by one player and renditions listed in one HLS master appear together. Use the quality menu on the result to choose the file or stream to download. The recommendation gives a short reason. **Likely** and **Possible** indicate an inferred connection between a player and network traffic. Multiple possible streams remain individually selectable.
 
