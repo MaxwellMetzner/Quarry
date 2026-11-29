@@ -28,7 +28,7 @@ export async function loadPlan(id) {
   return JSON.parse(await (await file.getFile()).text());
 }
 
-export async function refreshPlan(id, old, nextIndex, link, signal) {
+export async function refreshPlan(id, old, nextIndex, link, signal, { checkNext = false } = {}) {
   const url = new URL(link);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("Enter an HTTP or HTTPS playlist URL.");
   let fresh = await readPlaylist(url.href, signal);
@@ -66,6 +66,16 @@ export async function refreshPlan(id, old, nextIndex, link, signal) {
       async abort() {},
     }, signal);
   }
+  if (checkNext && nextIndex < fresh.parts.length) {
+    const part = fresh.parts[nextIndex], start = part.range?.start || 0;
+    const reply = await fetch(part.url, { credentials: "include", cache: "no-store",
+      headers: { Range: "bytes=" + start + "-" + start }, signal });
+    await reply.body?.cancel();
+    if (!reply.ok || /^(text\/|application\/(json|xml))/i.test(reply.headers.get("Content-Type") || "")) {
+      throw new Error("The next segment is unavailable.");
+    }
+  }
+  signal.throwIfAborted();
   await storePlan(id, fresh);
   return fresh;
 }

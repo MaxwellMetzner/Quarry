@@ -74,6 +74,12 @@ async function refresh() {
           item.native && state !== "complete" && item.trackBytes && ("Current track " + formatBytes(item.trackBytes) +
             (item.trackTotal ? " of " + formatBytes(item.trackTotal) : "")), item.filename].filter(Boolean).join(" · ");
         if (state !== "complete") button(open ? "Open transfer" : state === "paused" ? "Resume transfer" : "Open transfer", () => showTransfer(item.id));
+        if (state === "paused" && item.kind === "hls" && !item.native && item.page?.url && item.next < item.total) {
+          button("Find fresh link & resume", async () => {
+            await showTransfer(item.id);
+            await chrome.storage.session.set({ ["recover:" + item.id]: Date.now() });
+          });
+        }
         if (!open) button("Forget", () => forget(key, item));
       }
       card.append(title, info);

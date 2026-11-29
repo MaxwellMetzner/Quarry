@@ -1,14 +1,7 @@
 // This function runs in an isolated world. Discover across frames, then activate exactly one target.
-export async function playbackTarget(selected) {
+export async function playbackTarget(selected, playerId) {
   const targets = [];
-  const roots = [document];
-  let budget = 12000;
-  for (const root of roots) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-    while (budget > 0 && walker.nextNode()) {
-      budget--;
-      if (walker.currentNode.shadowRoot) roots.push(walker.currentNode.shadowRoot);
-    }
+  for (const root of vidEoPlayers.roots()) {
     for (const el of root.querySelectorAll('video, button, [role="button"], input[type="button"]')) {
       const rect = el.getBoundingClientRect();
       const left = Math.max(0, rect.left), top = Math.max(0, rect.top);
@@ -19,16 +12,14 @@ export async function playbackTarget(selected) {
         if (!el.currentSrc && !el.src && !el.srcObject && !el.querySelector("source[src]")) continue;
         kind = el.paused || el.ended ? "video" : "playing";
       } else {
-        if (el.disabled || el.form || el.closest('a[href], form, [inert], [aria-disabled="true"]')) continue;
-        label = (el.getAttribute("aria-label") || el.title || el.value || el.textContent || "").trim().replace(/\s+/g, " ").toLowerCase();
-        if (!/^(?:(?:play|start|watch)(?: the)? video|play(?: movie)?)(?:\s*\(k\))?$/.test(label)) continue;
-        if (!label.includes("video") && !el.closest('[class*="video" i],[class*="player" i],[data-player]') &&
-            !el.parentElement?.querySelector("video")) continue;
+        if (!vidEoPlayers.isPlay(el)) continue;
+        label = el.getAttribute("aria-label") || el.title || el.textContent;
         if (el.parentElement?.querySelector("audio") && !el.parentElement.querySelector("video")) continue;
         const hit = root.elementFromPoint((left + right) / 2, (top + bottom) / 2);
         if (!hit || !el.contains(hit)) continue;
         kind = "button";
       }
+      if (playerId && vidEoPlayers.id(el) !== playerId) continue;
       targets.push({ el, kind, label, area: (right - left) * (bottom - top) });
     }
   }
@@ -43,17 +34,19 @@ export async function playbackTarget(selected) {
   } catch { return "blocked"; }
 }
 
-export async function requestPlayback(tabId) {
+export async function requestPlayback(tabId, selected) {
   const key = "tab:" + tabId;
   const before = (await chrome.storage.session.get(key))[key]?.rows || [];
   const seen = new Set(before.map(row => row.url));
-  const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: playbackTarget });
+  const target = selected ? { tabId, documentIds: [selected.documentId] } : { tabId, allFrames: true };
+  await chrome.scripting.executeScript({ target, files: ["frame-players.js"] });
+  const frames = await chrome.scripting.executeScript({ target, func: playbackTarget, args: [null, selected?.playerId || null] });
   const priority = { button: 3, video: 2, playing: 1 };
   const [best] = frames.flatMap(f => (f.result || []).map(t => ({ ...t, documentId: f.documentId })))
     .sort((a, b) => priority[b.kind] - priority[a.kind] || b.area - a.area);
   if (!best) return "missing";
   const [frame] = await chrome.scripting.executeScript({
-    target: { tabId, documentIds: [best.documentId] }, func: playbackTarget, args: [best],
+    target: { tabId, documentIds: [best.documentId] }, func: playbackTarget, args: [best, selected?.playerId || null],
   });
   if (frame.result === "playing" || frame.result === "requested") {
     // Read once after subscribing as the player can request a manifest during the click itself.
@@ -63,7 +56,7 @@ export async function requestPlayback(tabId) {
         chrome.storage.onChanged.removeListener(changed);
         resolve();
       }
-      function check(state) { if (state?.rows?.some(row => !seen.has(row.url))) done(); }
+      function check(state) { if (state?.rows?.some(row => (!selected || row.documentId === selected.documentId) && !seen.has(row.url))) done(); }
       function changed(changes, area) { if (area === "session") check(changes[key]?.newValue); }
       const timer = setTimeout(done, 6500);
       chrome.storage.onChanged.addListener(changed);

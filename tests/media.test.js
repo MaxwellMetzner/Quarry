@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { associateStreams, formatDuration, mediaType, rankedCandidates, responseCandidate, safeName, sourcePage } from "../extension/catalog.js";
+import { associateStreams, formatDuration, groupCandidates, recommendationReason, mediaType, rankedCandidates, responseCandidate, safeName, sourcePage } from "../extension/catalog.js";
+import { cookieSite } from "../extension/site-cookies.js";
 import { parsePlaylist, sameLayout, writePart } from "../extension/hls.js";
 
 const base = "https://example.test/path/master.m3u8?token=original";
@@ -86,4 +87,33 @@ test("reject incorrect range responses without committing partial bytes", async 
   const out = { abort: async () => { aborted = true; }, close: () => assert.fail(), write: () => assert.fail() };
   await assert.rejects(writePart({ url: base, range: { start: 1, end: 2 } }, "mp4", 1, out, new AbortController().signal), /byte range/);
   assert.equal(aborted, true);
+});
+
+
+test("scope shared URLs to declared players and keep observed matches separate", () => {
+  const common = { url: "https://cdn.test/shared.mp4", documentId: "one", source: "Player", height: 720 };
+  const selected = { documentId: "one", playerId: "1" };
+  const rows = rankedCandidates([{ ...common, ...selected }, { ...common, playerId: "2" },
+    { ...common, ...selected, documentId: "two", height: 2160 },
+    { ...common, ...selected, height: 360, url: "https://cdn.test/low.mp4", playing: true },
+    { ...common, source: "Network", height: 0, size: 100 }]);
+  const groups = groupCandidates(associateStreams(rows, selected));
+  assert.deepEqual(groups.map(g => g.options.length), [2, 1, 1]);
+  assert.equal(groups[0].options[0].height, 720);
+  assert.equal(groups[0].options[0].size, 100);
+  assert.match(recommendationReason(groups[0].options[0], groups[1].options[0]), /player you picked/);
+  assert.equal(groups[1].options[0].size, 0);
+  const probe = { ...selected, start: 10, end: 20 };
+  const a = { documentId: "one", url: base, observed: true, kind: "hls", source: "Network", observedAt: 12 };
+  const b = { ...a, url: "https://cdn.test/other.m3u8" };
+  assert.deepEqual(associateStreams([a,b], selected, probe).map(i => i.match), ["possible", "possible"]);
+  assert.equal(associateStreams([a], selected, probe)[0].match, "likely");
+});
+
+test("offer cookie retry for the requested source origin", () => {
+  const page = "https://video.example/watch";
+  assert.equal(cookieSite(page, "https://video.example/master"), "video.example");
+  for (const url of ["https://other.example/watch", "http://video.example/watch", "https://video.example:444/watch",
+    "https://someone@video.example/watch", "data:text/html,ok"]) assert.equal(cookieSite(page, url), "");
+  assert.equal(cookieSite("http://video.example", "http://video.example"), "");
 });

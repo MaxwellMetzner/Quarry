@@ -1,6 +1,7 @@
 """Chrome native messaging adapter for one resumable yt-dlp download."""
 
 import contextlib
+from http.cookiejar import Cookie, DefaultCookiePolicy
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ def read_message(stream):
     if not header:
         return None
     size, = struct.unpack("=I", header)
-    if not 0 < size <= 32768:
+    if not 0 < size <= 256 * 1024:
         raise ValueError("Invalid message length.")
     body = bytearray()
     while len(body) < size:
@@ -44,10 +45,60 @@ def source_url(request):
     return url
 
 
+def auth_required(message):
+    if re.search(r"not a bot|not a robot|captcha|cloudflare|anti.bot|challenge", message, re.I):
+        return False
+    return bool(re.search(r"login required|log.in required|authentication (?:is )?required|requires? (?:you to |a )?(?:log ?in|sign.in|authentication)|"
+                          r"(?:log|sign)[ -]?in (?:to|is required)|only available (?:to|for) (?:registered|logged.in)|"
+                          r"http error 401|(?:use|pass|provide) .{0,60}--cookies(?:-from-browser)?", message, re.I))
+
+
+def protect_cookie_arguments(event, args):
+    # yt-dlp may delegate an unsupported HLS transfer to FFmpeg even with its native downloader selected.
+    if event != "subprocess.Popen":
+        return
+    argv = args[1]
+    command = argv if isinstance(argv, str) else " ".join(os.fsdecode(arg) for arg in argv)
+    if re.search(r'(?:^|[\s"])(?:-cookies|--cookies?|--load-cookies)(?=[=\s"]|$)|\bCookie:\s*\S', command, re.I):
+        raise ValueError("This format requires passing cookies to an external downloader.")
+
+
+def cookie_options(request):
+    # The urllib transport applies the strict host-only policy on each redirect.
+    return {"cachedir": False, "external_downloader": {"default": "native"},
+            "compat_opts": {"prefer-legacy-http-handler"}} if "cookies" in request else {}
+
+
+def add_site_cookies(downloader, request):
+    if "cookies" not in request:
+        return
+    origin = urlsplit(source_url(request))
+    if origin.scheme != "https" and origin.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise ValueError("Cookie retry requires HTTPS.")
+    cookies = request["cookies"]
+    if not isinstance(cookies, list) or len(cookies) > 512:
+        raise ValueError("Invalid site cookie data.")
+    jar = downloader.cookiejar
+    jar.set_policy(DefaultCookiePolicy(strict_ns_domain=DefaultCookiePolicy.DomainStrictNonDomain))
+    host = "[" + origin.hostname + "]" if ":" in origin.hostname else origin.hostname
+    if "." not in host:
+        host += ".local"
+    for c in cookies:
+        name, value, path = c["name"], c["value"], c["path"]
+        if not name or any(ch in name for ch in "=;") or ";" in value or not path.startswith("/") or any(
+                ord(ch) < 32 or ord(ch) == 127 for ch in name + value + path):
+            raise ValueError("Invalid site cookie data.")
+        expires = c.get("expires")
+        jar.set_cookie(Cookie(0, name, value, None, False, host, False, False, path, True,
+                              origin.scheme == "https" or bool(c.get("secure")), expires, expires is None, None, None, {}))
+
+
 def inspect_video(request):
     from yt_dlp import YoutubeDL
 
-    with YoutubeDL({"quiet": True, "noplaylist": True, "playlistend": 1, "socket_timeout": 15}) as downloader:
+    with YoutubeDL({"quiet": True, "noplaylist": True, "playlistend": 1, "socket_timeout": 15,
+                    **cookie_options(request)}) as downloader:
+        add_site_cookies(downloader, request)
         info = downloader.extract_info(source_url(request), download=False)
     while info and info.get("entries") is not None:
         info = next((entry for entry in info["entries"] if entry), None)
@@ -117,13 +168,33 @@ def download(request, directory, paused, report):
         "windowsfilenames": True, "socket_timeout": 20, "match_filter": filter_video,
         "progress_hooks": [progress], "post_hooks": [saved.append],
     }
-    if request.get("formatId"):
+    options.update(cookie_options(request))
+    if request.get("action") == "downloadVariant":
+        def selected_variant(ctx):
+            formats = ctx["formats"]
+            video = next((f for f in reversed(formats) if f.get("url") == request["variantUrl"]
+                          and f.get("vcodec") != "none"), None)
+            if not video:
+                raise ValueError("The selected video quality is unavailable. Scan the page again.")
+            audio_urls = request.get("audioUrls") or []
+            if not audio_urls:
+                yield video
+                return
+            audio = next((f for f in reversed(formats) if f.get("url") in audio_urls and f.get("vcodec") == "none"), None)
+            if not audio:
+                raise ValueError("The selected quality's audio is unavailable.")
+            yield {"format_id": video["format_id"] + "+" + audio["format_id"],
+                   "ext": video["ext"], "requested_formats": [video, audio],
+                   "protocol": video["protocol"] + "+" + audio["protocol"]}
+        options["format"] = selected_variant
+    elif request.get("formatId"):
         if not re.fullmatch(r"[\w.:-]+(?:\+[\w.:-]+)*", request["formatId"]):
             raise ValueError("Invalid video format.")
         options["format"] = request["formatId"]
     report(type="progress", message="Finding video and audio formats…")
     try:
         with YoutubeDL(options) as downloader:
+            add_site_cookies(downloader, request)
             downloader.extract_info(url, download=True)
     except DownloadCancelled:
         if paused.is_set():
@@ -156,21 +227,31 @@ def main():
     def report(**fields):
         send(output, **fields)
 
+    request = {}
     try:
         request = read_message(reader)
         if request is None:
             return
-        with contextlib.redirect_stdout(sys.stderr):
+        with contextlib.ExitStack() as stack:
+            if "cookies" in request:
+                sys.addaudithook(protect_cookie_arguments)
+                stack.enter_context(contextlib.redirect_stderr(stack.enter_context(open(os.devnull, "w"))))
+            stack.enter_context(contextlib.redirect_stdout(sys.stderr))
             if request.get("action") == "inspect":
                 report(**inspect_video(request))
-            elif request.get("action") == "download":
+            elif request.get("action") in ("download", "downloadVariant"):
                 threading.Thread(target=listen, daemon=True).start()
                 download(request, Path.home() / "Downloads" / "VidEO", paused, report)
             else:
                 raise ValueError("Unrecognized VidEO request.")
     except Exception as error:
         message = re.sub(r"\x1b\[[0-9;]*m", "", str(error))[:1000]
-        report(type="error", message=message)
+        if auth_required(str(error)):
+            report(type="auth_required", message="yt-dlp requires a signed-in session for this video.")
+        elif request and "cookies" in request:
+            report(type="error", message="yt-dlp could not finish the signed-in request. Check that the video plays in Chrome.")
+        else:
+            report(type="error", message=message)
 
 
 if __name__ == "__main__":

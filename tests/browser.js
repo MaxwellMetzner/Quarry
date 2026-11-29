@@ -35,7 +35,10 @@ async function launch() {
 // Action popups are real DevTools targets but aren't tabs in Playwright's page list.
 async function toolbar(page, worker) {
   await page.bringToFront();
-  await worker.evaluate(() => chrome.action.openPopup());
+  await poll(async () => {
+    try { await worker.evaluate(() => chrome.action.openPopup()); return true; }
+    catch (error) { if (!error.message.includes("Failed to open popup")) throw error; return false; }
+  }, "Chrome toolbar availability");
   const cdp = await context.newCDPSession(page);
   const target = await poll(async () => (await cdp.send("Target.getTargets")).targetInfos.find(t => t.url.endsWith("/popup.html")), "toolbar popup");
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: false });
@@ -97,11 +100,22 @@ try {
       mime = "text/html";
       body = '<title>Fixture film</title><video src="/film.mp4" aria-label="Feature film" controls></video>' +
         '<video id="local" aria-label="Blob copy" controls></video><video id="mse" aria-label="Streaming player"></video>' +
-        '<a href="/large.mp4">Large file</a><a href="/master.m3u8">HLS film</a><a href="/fragment.m3u8">Fragmented film</a>' +
+        '<a href="/large.mp4">Large file</a><a href="/master.m3u8' + (expired ? '?token=renewed' : '') + '">HLS film</a><a href="/fragment.m3u8">Fragmented film</a>' +
         '<a href="/film.mpd">DASH film</a><button aria-label="Play video" id="deferred">Play video</button><script>' +
         'deferred.onclick=()=>{const v=document.createElement("video");v.title="Deferred film";v.src="/late.mp4";document.body.append(v);deferred.remove()};' +
         'fetch("/film.mp4").then(r=>r.blob()).then(b=>local.src=URL.createObjectURL(b));' +
         'mse.src=URL.createObjectURL(new MediaSource());fetch("/opaque?sig=a%2Fb");</script>';
+    } else if (name === "/players") {
+      mime = "text/html";
+      body = '<title>Pick a player</title><div data-player><video aria-label="Unrelated player" preload="none"><source src="/film.mp4?ad" res="2160"></video>' +
+        '<button onclick="window.otherPlayed=true" aria-label="Play video">Play video</button></div>' +
+        '<div data-player aria-label="My film"><video aria-label="My film" preload="none" height="100">' +
+        '<source src="/film.mp4?high" res="720"><source src="/film.mp4?low" res="360"></video>' +
+        '<button id="target" aria-label="Play video" onclick="window.chosenPlayed=true;fetch(&quot;/opaque?chosen&quot;)">Play video</button></div>' +
+        '<a href="/qualities.m3u8">Stream qualities</a>';
+    } else if (name === "/qualities.m3u8") {
+      mime = "application/vnd.apple.mpegurl";
+      body = master + "?token=renewed\n#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=160x90\nfragment.m3u8";
     } else if (name === "/master.m3u8" || name === "/high.m3u8" || name === "/fragment.m3u8") {
       mime = "application/vnd.apple.mpegurl";
       body = name === "/fragment.m3u8" ? fragmentList : name === "/master.m3u8" ? master + "?token=" + token :
@@ -205,10 +219,9 @@ try {
   await resumed.locator("#playlist-url").fill(origin + "/master.m3u8?token=different-content");
   await resumed.locator("#verify").click();
   await resumed.waitForFunction(() => document.querySelector("#status").textContent.includes("differs from the saved checkpoint"));
-  await resumed.locator("#playlist-url").fill(origin + "/master.m3u8?token=renewed");
-  await resumed.locator("#verify").click();
-  await resumed.waitForFunction(() => document.querySelector("#status").textContent.includes("Link updated"));
-  await resumed.getByRole("button", { name: "Resume download" }).click();
+  const sourceOpened = context.waitForEvent("page", { predicate: p => p.url() === scannedPage });
+  await restored.getByRole("button", { name: "Find fresh link & resume" }).click();
+  assert.equal((await sourceOpened).url(), scannedPage);
   await resumed.getByRole("button", { name: "Save file…" }).waitFor();
   assert.equal(requests.filter(r => r === "/part0.ts").length, savedParts);
   await verifySaved(resumed, "output.ts", Buffer.concat(segments));
@@ -222,15 +235,121 @@ try {
   await fragmentTransfer.getByRole("button", { name: "Download", exact: true }).click();
   await verifySaved(fragmentTransfer, "output.mp4", fragmented);
   console.log("Passed byte-range fMP4 download with initialization map and exact output bytes");
+  const players = await context.newPage();
+  await players.goto(origin + "/players");
+  const tabId = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id);
+  const state = () => worker.evaluate(async id => (await chrome.storage.session.get("tab:" + id))["tab:" + id], tabId);
+  const popupClosed = () => worker.evaluate(async () => !(await chrome.runtime.getContexts({ contextTypes: ["POPUP"] })).length);
+  const badge = () => worker.evaluate(tabId => chrome.action.getBadgeText({ tabId }), tabId);
+  async function scanPlayers() {
+    popup = await toolbar(players, worker);
+    await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "player scan");
+  }
+  async function choose(title, quality) {
+    await popup("(()=>{const s=[...document.querySelectorAll('article')].find(c=>c.querySelector('h2').textContent===" +
+      JSON.stringify(title) + ").querySelector('select');s.selectedIndex=[...s.options].findIndex(o=>o.textContent.startsWith(" +
+      JSON.stringify(quality) + "));s.dispatchEvent(new Event('change'));})()");
+  }
+  await scanPlayers();
+  await popup("document.getElementById('pick').click();true");
+  await poll(async () => (await state())?.picker && await popupClosed(), "picker activated");
+  await players.bringToFront();
+  await players.keyboard.press("Escape");
+  await poll(async () => !(await state())?.picker, "picker canceled");
+  assert.ok(!(await state())?.selected);
+  await scanPlayers();
+  await popup("document.getElementById('pick').click();true");
+  await poll(async () => (await state())?.picker && await popupClosed(), "second picker");
+  await players.locator("#target").click();
+  await poll(async () => (await state())?.selected, "chosen player");
+  assert.ok(!await players.evaluate(() => window.chosenPlayed || window.otherPlayed));
+  await scanPlayers();
+  assert.equal(await popup("document.querySelector('article.best h2').textContent"), "My film");
+  assert.match(await popup("document.querySelector('article.best .reason').textContent"), /player you picked/);
+  await choose("My film", "360p");
+  await click("My film");
+  await poll(() => worker.evaluate(async () => (await chrome.downloads.search({})).some(d => d.url.endsWith("film.mp4?low"))), "chosen direct quality");
+  await popup("document.getElementById('play').click();true");
+  await poll(() => popup("!document.getElementById('play').disabled"), "scoped playback");
+  assert.equal(await players.evaluate(() => !!window.chosenPlayed && !window.otherPlayed), true);
+  await popup("document.getElementById('watch').click();true");
+  await poll(async () => (await badge()) === "…", "armed toolbar badge");
+  await mediaPage.evaluate(() => fetch("/opaque?other-tab").then(r => r.ok));
+  await players.evaluate(() => fetch("/opaque?manual-play").then(r => r.ok));
+  await poll(async () => (await badge()) === "1", "new media in watched tab");
+  assert.equal((await state()).watch.found.length, 1);
+  await scanPlayers();
+  assert.match(await popup("document.getElementById('results').innerText"), /Found while watching/);
+  await popup("document.getElementById('watch').click();true");
+  await poll(async () => !(await badge()) && await popup("!document.querySelector('#watch').disabled"), "canceled watch");
+  await choose("Stream qualities", "90p");
+  const qualityOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
+  await click("Stream qualities");
+  const qualityTransfer = await qualityOpened;
+  await qualityTransfer.getByRole("button", { name: "Download", exact: true }).waitFor();
+  assert.match(await qualityTransfer.locator("#quality option:checked").textContent(), /90p/);
+  await qualityTransfer.getByRole("button", { name: "Download", exact: true }).click();
+  await verifySaved(qualityTransfer, "chosen-quality.mp4", fragmented);
+  await scanPlayers();
+  await popup("document.getElementById('watch').click();true");
+  await poll(async () => (await badge()) === "…", "second watch");
+  await players.goto(origin);
+  await poll(async () => !(await badge()) && !(await state())?.selected, "navigation cleanup");
+  await players.evaluate(src => {
+    const frame = document.createElement("iframe");
+    frame.src = src;
+    frame.style.cssText = "width:600px;height:450px";
+    document.body.prepend(frame);
+  }, origin.replace("127.0.0.1", "localhost") + "/players");
+  const embed = players.frameLocator("iframe");
+  await embed.locator("#target").waitFor();
+  await scanPlayers();
+  await popup("document.getElementById('pick').click();true");
+  await poll(async () => (await state())?.picker && await popupClosed(), "embedded picker");
+  await embed.locator("#target").click();
+  await poll(async () => (await state())?.selected?.frameId > 0, "selection in cross-origin frame");
+  await scanPlayers();
+  assert.equal(await popup("document.querySelector('article.best h2').textContent"), "My film");
+  await popup("document.getElementById('play').click();true");
+  await poll(() => popup("!document.getElementById('play').disabled"), "embedded playback");
+  assert.equal(await embed.locator("#target").evaluate(() => !!window.chosenPlayed && !window.otherPlayed), true);
+  assert.equal(await players.locator("#deferred").count(), 1);
+  console.log("Passed picker, scoped playback, group selection, selected download bytes and tab-specific watch badges");
+  popup = await toolbar(mediaPage, worker);
+  await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "cookie retry scan");
+  await popup(`window.testCookieReads=0;
+    chrome.permissions.request = async () => true;
+    Object.defineProperty(chrome,'cookies',{configurable:true,value:{getAll: async ({url}) => {
+      window.testCookieReads++; if(!url.startsWith('http://127.0.0.1:'))throw Error('Unexpected site');
+      return [{name:'session',value:'test-only',path:'/',secure:false}];}}});
+    chrome.runtime.sendNativeMessage=async (_,m)=>m.cookies?.[0].value==='test-only'
+      ? {type:'video',title:'Authenticated film',videoId:'fixture',formatId:'hd'}
+      : {type:'auth_required',message:'Login required'};
+    document.getElementById('extractor').click();true`);
+  await poll(() => popup("!document.getElementById('cookie-retry').hidden"), "sign-in retry offered");
+  assert.equal(await popup("window.testCookieReads"), 0);
+  await popup("document.getElementById('cookie-retry').click();true");
+  await poll(() => popup("document.getElementById('results').innerText.includes('Authenticated film')"), "signed-in metadata");
+  assert.equal(await popup("window.testCookieReads"), 1);
+  assert.ok(await worker.evaluate(async () => !JSON.stringify([await chrome.storage.session.get(null), await chrome.storage.local.get(null)]).includes("test-only")));
+  console.log("Passed cookie-free first lookup, explicit signed-in retry and storage check with a test transport");
+  await fragmentTransfer.bringToFront();
   await context.addInitScript(() => {
     if (!location.href.startsWith("chrome-extension://") || location.pathname !== "/transfer.html") return;
+    window.testReadCount = 0;
+    chrome.permissions.request = async () => true;
+    Object.defineProperty(chrome, "cookies", { configurable: true, value: { getAll: async () => {
+      window.testReadCount++;
+      return [{ name: "session", value: "transfer-test-only", path: "/", secure: false }];
+    } } });
     chrome.runtime.connectNative = () => {
       let receive;
       return { onMessage: { addListener: fn => { receive = fn; } }, onDisconnect: { addListener() {} }, disconnect() {},
         postMessage(request) {
           window.testNativeRequest = request;
           receive({ type: "progress", message: "Testing format handoff", bytes: 1234, total: 1234 });
-          receive({ type: "done", filename: "selected-format.mp4" });
+          if (!request.cookies) receive({ type: "auth_required", message: "Sign in to download." });
+          else if (request.cookies[0].value === "transfer-test-only") receive({ type: "done", filename: "selected-format.mp4" });
         } };
     };
   });
@@ -241,11 +360,16 @@ try {
   const nativeOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await click("Selected native format");
   const native = await nativeOpened;
+  await native.getByRole("button", { name: "Retry with cookies from 127.0.0.1" }).waitFor();
+  assert.equal(await native.evaluate(() => window.testReadCount), 0);
+  await native.locator("#cookie-retry").click();
   await native.waitForFunction(() => document.querySelector("#status").textContent === "Saved selected-format.mp4");
+  assert.equal(await native.evaluate(() => window.testReadCount), 1);
   const handoff = await native.evaluate(() => window.testNativeRequest);
   assert.equal(handoff.action, "download"); assert.equal(handoff.formatId, "video+audio");
   assert.equal(handoff.videoId, "fixture"); assert.equal(handoff.url, mediaPage.url());
   const record = await worker.evaluate(async id => (await chrome.storage.local.get("job:" + id))["job:" + id], handoff.id);
+  assert.ok(!JSON.stringify(record).includes("transfer-test-only"));
   assert.equal(record.state, "complete"); assert.equal(record.page.url, mediaPage.url());
   console.log("Passed toolbar format selection, transfer handoff and native history state with a test transport");
 } finally {

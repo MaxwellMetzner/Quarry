@@ -22,7 +22,11 @@ body { margin: 0; }
 .source-details p { overflow-wrap:anywhere; margin-top:4px; }
 .popup #notice { position:static; }
 .popup #setup code { display:block; overflow-wrap:anywhere; user-select:all; }
-.scan-actions { display:flex; gap:5px; }
+.scan-actions { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; }
+.scan-actions button { font-size:12px; padding:4px 7px; }
+#selection { margin-top:6px; overflow-wrap:anywhere; }
+.quality-choice { grid-column:1; max-width:100%; width:fit-content; font-size:12px; }
+.reason { grid-column:1; color:var(--strong); font-size:11px; }
 .origin { display:inline-block; margin-bottom:10px; font-size:13px; overflow-wrap:anywhere; }
 header, .heading, .row-top, .controls { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 header { padding:16px 20px; border-bottom:1px solid var(--border); }

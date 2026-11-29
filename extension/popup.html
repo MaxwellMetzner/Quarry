@@ -7,11 +7,16 @@
 <body class="popup">
   <header><span class="brand"><i aria-hidden="true"></i>VidEO</span><span id="site"></span></header>
   <main>
-    <div class="heading"><h1>Page videos</h1><div class="scan-actions">
-      <button id="play" class="quiet" hidden>Play &amp; scan</button><button id="rescan" class="quiet">Scan again</button></div></div>
+    <div class="heading"><h1>Page videos</h1><button id="rescan" class="quiet">Scan again</button></div>
+    <div class="scan-actions" id="tools" hidden>
+      <button id="pick" class="quiet">Pick a video</button>
+      <button id="watch" class="quiet">Watch while I press Play</button>
+      <button id="play" class="quiet" hidden>Play &amp; scan</button><button id="clear" class="text-button" hidden>Clear selection</button></div>
+    <p id="selection" hidden></p>
     <p id="status" role="status">Scanning this page…</p>
     <div id="results"></div>
     <p id="notice" role="status" hidden></p>
+    <button id="cookie-retry" class="quiet" hidden></button>
     <div id="setup" hidden><p>Run these commands in the VidEO project folder.</p>
       <code>python -m pip install -U yt-dlp</code><code id="install"></code></div>
   </main>

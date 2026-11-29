@@ -97,38 +97,74 @@ export function responseCandidate(details) {
 
 const evidence = { Player: 5, Metadata: 4, Network: 3, Resource: 2, Link: 1 };
 
+function score(x) {
+  const preview = /(?:^|[\s/_.-])(preview|teaser|advert|preroll|thumbnail)(?:$|[\s/_.-])/i.test(
+    new URL(x.url).pathname + " " + (x.title || ""));
+  return [({ selected: 3, likely: 2, possible: 1 })[x.match] || 0, Number(x.kind !== "stream" && !x.problem),
+    Number(!preview), Number(!!x.playing), Number(x.area >= 320 * 180 || x.source === "Metadata"),
+    x.height || 0, x.size || 0, x.area || 0, evidence[x.source] || 0];
+}
+export function compareCandidates(a, b) {
+  const left = score(a), right = score(b);
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return right[i] - left[i];
+  return a.url.localeCompare(b.url);
+}
+export function recommendationReason(best, other) {
+  if (best.match === "selected") return "Declared by the player you picked";
+  if (best.match === "likely") return "Likely stream for the player you picked";
+  if (best.likelyPlayer) return "Likely stream for the visible player";
+  if (!other) return "Only available source";
+  const a = score(best), b = score(other);
+  const reason = ["", "Available to download", "Other source appears to be a preview", "Currently playing",
+    best.source === "Metadata" ? "Featured in page metadata" : "Visible on the page",
+    "Higher reported resolution", best.estimated || other.estimated ? "Larger estimated file" : "Larger reported file",
+    "Larger visible player", "Stronger source evidence"];
+  return reason[a.findIndex((n, i) => n !== b[i])] || "Equally ranked sources";
+}
+
 export function rankedCandidates(rows) {
-  const merged = new Map();
+  const merged = new Map(), owners = new Map();
+  const sourceKey = row => JSON.stringify([row.documentId, row.kind === "native", row.url.split("#")[0]]);
+  for (const row of rows.filter(r => r.playerId)) {
+    const key = sourceKey(row);
+    if (!owners.has(key)) owners.set(key, new Set());
+    owners.get(key).add(row.playerId);
+  }
   for (const row of rows) {
     const kind = row.kind || mediaType(row.url, row.mime, row.source === "Player" || row.trustedVideo);
     if (!kind) continue;
-    const key = (kind === "native" ? "native " : "") + row.url.split("#")[0];
-    const prev = merged.get(key) || {};
-    const mediaSize = ["file", "blob", "native"].includes(kind) || row.estimated || row.mediaBytes
-      ? row.size || structuredSize(row.contentSize) : 0;
-    const primary = (evidence[prev.source] || 0) > (evidence[row.source] || 0) ? prev : row;
-    merged.set(key, {
-      ...prev, ...primary, url: row.url, kind: prev.kind === "file" ? kind : prev.kind || kind,
-      mime: row.mime || prev.mime, title: primary.title || prev.title || row.title,
-      width: Math.max(prev.width || 0, row.width || 0), height: Math.max(prev.height || 0, row.height || 0),
-      size: Math.max(prev.size || 0, mediaSize), duration: Math.max(prev.duration || 0, row.duration || structuredDuration(row.isoDuration)),
-      playing: Boolean(prev.playing || row.playing), area: Math.max(prev.area || 0, row.area || 0),
-      observed: Boolean(prev.observed || row.observed || ["Network", "Resource"].includes(row.source)),
-    });
+    const source = sourceKey(row);
+    for (const playerId of row.playerId ? [row.playerId] : owners.get(source) || [null]) {
+      const key = JSON.stringify([source, playerId]);
+      const prev = merged.get(key) || {};
+      const mediaSize = ["file", "blob", "native"].includes(kind) || row.estimated || row.mediaBytes
+        ? row.size || structuredSize(row.contentSize) : 0;
+      const primary = (evidence[prev.source] || 0) > (evidence[row.source] || 0) ? prev : row;
+      merged.set(key, {
+        ...prev, ...primary, playerId, observedAt: Math.max(prev.observedAt || 0, row.observedAt || 0),
+        url: row.url, kind: prev.kind === "file" ? kind : prev.kind || kind,
+        mime: row.mime || prev.mime, title: primary.title || prev.title || row.title,
+        width: Math.max(prev.width || 0, row.width || 0), height: Math.max(prev.height || 0, row.height || 0),
+        size: Math.max(prev.size || 0, mediaSize), duration: Math.max(prev.duration || 0, row.duration || structuredDuration(row.isoDuration)),
+        playing: Boolean(prev.playing || row.playing), area: Math.max(prev.area || 0, row.area || 0),
+        observed: Boolean(prev.observed || row.observed || ["Network", "Resource"].includes(row.source)),
+      });
+    }
   }
-  function score(x) {
-    const preview = /(?:^|[\s/_.-])(preview|teaser|advert|preroll|thumbnail)(?:$|[\s/_.-])/i.test(
-      new URL(x.url).pathname + " " + (x.title || ""));
-    return [Number(x.kind !== "stream"), Number(!preview), Number(x.playing),
-      Number(x.area >= 320 * 180 || x.source === "Metadata"), x.height, x.size, x.area, evidence[x.source] || 0];
-  }
-  return [...merged.values()].map(item => ({ item, score: score(item) })).sort((a, b) => {
-    for (let i = 0; i < a.score.length; i++) if (a.score[i] !== b.score[i]) return b.score[i] - a.score[i];
-    return a.item.url.localeCompare(b.item.url);
-  }).map(({ item }) => item);
+  return [...merged.values()].sort(compareCandidates);
 }
 
-export function associateStreams(items) {
+export function associateStreams(rows, selected, probe) {
+  const items = rows.map(item => ({ ...item }));
+  const selectedFrame = item => selected && item.documentId === selected.documentId;
+  const recent = item => selectedFrame(item) && probe?.playerId === selected.playerId &&
+    probe.documentId === selected.documentId && item.observedAt >= probe.start && item.observedAt <= probe.end;
+  const possible = items.filter(item => selectedFrame(item) && !item.playerId && item.observed &&
+    (["hls", "dash"].includes(item.kind) || recent(item)));
+  for (const item of items) {
+    if (selectedFrame(item) && item.playerId === selected.playerId) item.match = "selected";
+    else if (possible.includes(item)) item.match = "possible";
+  }
   const hidden = new Set();
   for (const player of items.filter(i => i.kind === "stream" && i.url.startsWith("blob:"))) {
     const peers = items.filter(i => i.documentId === player.documentId);
@@ -146,7 +182,37 @@ export function associateStreams(items) {
       stream.estimated = true;
     }
     stream.likelyPlayer = true;
+    if (player.match === "selected") stream.match = "likely";
     hidden.add(player);
   }
-  return items.filter(i => !hidden.has(i));
+  const triggered = possible.filter(recent);
+  if (triggered.length === 1 && !items.some(i => i.match === "selected" && i.kind !== "stream") &&
+      !items.some(i => selectedFrame(i) && i.playing && i.playerId && i.playerId !== selected.playerId)) {
+    triggered[0].match = "likely";
+  }
+  return items.filter(i => !hidden.has(i)).sort(compareCandidates);
+}
+
+// A player declaration or master playlist supplies the relationship between quality choices.
+export function groupCandidates(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = JSON.stringify(item.playerId ? [item.documentId, "player", item.playerId] :
+      [item.documentId, item.kind, item.url]);
+    if (!groups.has(key)) groups.set(key, { key, options: [] });
+    const options = groups.get(key).options;
+    if (!item.variants?.length) { options.push(item); continue; }
+    for (const [index, v] of item.variants.entries()) {
+      const size = index === 0 ? item.size : item.duration * v.bitrate / 8;
+      options.push({ ...item, height: v.height, bitrate: v.bitrate, variantUrl: v.url, size,
+        estimated: index === 0 ? item.estimated : !!size, problem: index === 0 ? item.problem : "",
+        separate: v.separate, audioUrls: v.audioUrls || [] });
+    }
+  }
+  for (const group of groups.values()) {
+    const playing = group.options.some(o => o.playing);
+    const variantUrls = new Set(group.options.map(o => o.variantUrl).filter(Boolean));
+    group.options = group.options.filter(o => o.variantUrl || !variantUrls.has(o.url)).map(o => ({ ...o, playing })).sort(compareCandidates);
+  }
+  return [...groups.values()].sort((a, b) => compareCandidates(a.options[0], b.options[0]));
 }

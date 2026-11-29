@@ -1,8 +1,7 @@
 // Chrome serializes this function into each frame's isolated world.
-export async function scanFrame(since) {
+export async function scanFrame(since, probeBlobs = true) {
   const rows = [];
   const blobs = new Map();
-  const roots = [document];
   const baseTitle = document.title.slice(0, 160);
   function add(raw, source, extra = {}) {
     if (typeof raw !== "string" || !raw.trim() || raw.length > 8192) return;
@@ -11,20 +10,13 @@ export async function scanFrame(since) {
     if (!["https:", "http:", "blob:"].includes(url.protocol)) return;
     rows.push({ url: url.href, source, ...extra });
   }
-  // Bound traversal on pages with very large DOMs. Closed shadow roots are opaque.
-  let budget = 12000;
-  for (const root of roots) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-    while (budget > 0 && walker.nextNode()) {
-      budget--;
-      if (walker.currentNode.shadowRoot) roots.push(walker.currentNode.shadowRoot);
-    }
+  for (const root of vidEoPlayers.roots()) {
     for (const video of root.querySelectorAll("video")) {
       const rect = video.getBoundingClientRect();
       const visibleWidth = Math.max(0, Math.min(innerWidth, rect.right) - Math.max(0, rect.left));
       const visibleHeight = Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top));
       const current = video.currentSrc || video.getAttribute("src");
-      const fields = { title: video.getAttribute("aria-label") || video.title || baseTitle,
+      const fields = { playerId: vidEoPlayers.id(video), title: video.getAttribute("aria-label") || video.title || baseTitle,
         duration: Number.isFinite(video.duration) ? video.duration : 0,
         area: visibleWidth * visibleHeight, playing: !video.paused && !video.ended };
       if (current) add(current, "Player", { ...fields, width: video.videoWidth, height: video.videoHeight });
@@ -71,7 +63,7 @@ export async function scanFrame(since) {
     add(entry.name, "Resource", { mime: entry.contentType, trustedVideo: entry.initiatorType === "video",
       size: entry.responseStatus === 200 ? entry.encodedBodySize : 0 });
   }
-  for (const row of rows.filter(r => r.url.startsWith("blob:") && r.source === "Player")) {
+  for (const row of rows.filter(r => probeBlobs && r.url.startsWith("blob:") && r.source === "Player")) {
     if (!blobs.has(row.url)) blobs.set(row.url, (async () => {
       try {
         const reply = await fetch(row.url, { headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(1800) });

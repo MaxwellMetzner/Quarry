@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import struct
 import subprocess
@@ -16,6 +17,16 @@ from uuid import uuid4
 
 def main():
     host = Path(__file__).resolve().parents[1] / "native" / "host.py"
+    adapter = runpy.run_path(str(host))
+    assert adapter["auth_required"]("Sign in to view this video")
+    assert not adapter["auth_required"]("HTTP Error 403: Forbidden")
+    assert not adapter["auth_required"]("Sign in to confirm you're not a bot. Use --cookies-from-browser")
+    try:
+        adapter["protect_cookie_arguments"]("subprocess.Popen", ("ffmpeg", ["ffmpeg", "-cookies", "test"], None, None))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("External downloader cookie arguments must be rejected")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         media = root / "test.mp4"
@@ -28,6 +39,16 @@ def main():
         subprocess.run([ffmpeg, "-loglevel", "error", "-i", str(media), "-f", "lavfi", "-i", "sine=frequency=330",
                         "-t", "2", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-f", "dash",
                         "manifest.mpd"], cwd=media_dir, check=True)
+        def hls(label, args):
+            subprocess.run([ffmpeg, "-loglevel", "error", *args, "-t", "2", "-f", "hls", "-hls_time", "1",
+                            "-hls_segment_filename", label + "%d.ts", label + ".m3u8"], cwd=media_dir, check=True)
+        hls("low", ["-i", str(media), "-vf", "scale=160:90", "-an", "-c:v", "libx264"])
+        hls("high", ["-i", str(media), "-an", "-c:v", "copy"])
+        hls("audio", ["-f", "lavfi", "-i", "sine=frequency=300", "-c:a", "aac"])
+        (media_dir / "master.m3u8").write_text(
+            '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="audio",DEFAULT=YES,URI="audio.m3u8"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180,CODECS="avc1.42e01e,mp4a.40.2",AUDIO="a"\nhigh.m3u8\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=160x90,CODECS="avc1.42e01e,mp4a.40.2",AUDIO="a"\nlow.m3u8\n')
         binary_dir = root / "bin"
         binary_dir.mkdir()
         shutil.copy2(ffmpeg, binary_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
@@ -38,6 +59,17 @@ def main():
                 pass
 
             def do_GET(self):
+                if self.path == "/signed.mp4" and self.headers.get("Cookie") != "session=fixture":
+                    self.send_error(401)
+                    return
+                if self.path == "/signed.mp4":
+                    self.send_response(302)
+                    self.send_header("Location", f"http://localhost:{self.server.server_port}/authorized.mp4")
+                    self.end_headers()
+                    return
+                if self.path == "/authorized.mp4" and self.headers.get("Cookie"):
+                    self.send_error(400)
+                    return
                 if self.path.startswith("/dash/"):
                     file = media_dir / Path(self.path).name
                     if not file.exists():
@@ -45,7 +77,7 @@ def main():
                         return
                     body = file.read_bytes()
                     self.send_response(200)
-                    self.send_header("Content-Type", "application/dash+xml" if file.suffix == ".mpd" else "application/octet-stream")
+                    self.send_header("Content-Type", "application/dash+xml" if file.suffix == ".mpd" else "application/vnd.apple.mpegurl" if file.suffix == ".m3u8" else "application/octet-stream")
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
@@ -71,7 +103,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         request = {"action": "download", "id": str(uuid4()), "url": f"http://127.0.0.1:{server.server_port}/test.mp4"}
 
-        def run(pause):
+        def run(pause, allow_auth=False):
             env = dict(os.environ, USERPROFILE=temp, HOME=temp, NO_PROXY="127.0.0.1,localhost",
                        PATH=str(binary_dir) + os.pathsep + os.environ["PATH"])
             proc = subprocess.Popen([sys.executable, "-u", str(host)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
@@ -89,6 +121,9 @@ def main():
                     length, = struct.unpack("=I", header)
                     message = json.loads(proc.stdout.read(length))
                     assert message["type"] != "error", message
+                    if message["type"] == "auth_required":
+                        assert allow_auth, message
+                        return message
                     if message["type"] in ("paused", "done", "video"):
                         return message
                     if pause and message["message"].startswith("Downloaded"):
@@ -119,6 +154,21 @@ def main():
             subprocess.run([ffmpeg, "-loglevel", "error", "-i", result["filename"], "-map", "0:v:0", "-map", "0:a:0",
                             "-f", "null", "-"], check=True)
             print("Passed DASH extraction and FFmpeg merge with decodable video and audio")
+            base = f"http://127.0.0.1:{server.server_port}"
+            request = dict(action="downloadVariant", id=str(uuid4()), url=base + "/dash/master.m3u8",
+                           variantUrl=base + "/dash/low.m3u8", audioUrls=[base + "/dash/audio.m3u8"])
+            selected = run(False)
+            decoded = subprocess.run([ffmpeg, "-i", selected["filename"], "-map", "0:v", "-map", "0:a", "-f", "null", "-"],
+                                     check=True, capture_output=True).stderr
+            assert b"160x90" in decoded and b"Audio:" in decoded
+            print("Passed selected HLS quality and separate audio through the real yt-dlp helper")
+            request = dict(action="download", id=str(uuid4()), url=base + "/signed.mp4")
+            assert run(False, allow_auth=True)["type"] == "auth_required"
+            request["cookies"] = [{"name": "session", "value": "fixture", "path": "/", "secure": False},
+                                 {"name": "other", "value": "wrong-path", "path": "/elsewhere", "secure": False}]
+            signed = run(False)
+            assert Path(signed["filename"]).read_bytes() == data
+            print("Passed anonymous authentication failure and signed-in retry with path-scoped cookies")
         finally:
             server.shutdown()
             server.server_close()

@@ -1,5 +1,7 @@
 import { responseCandidate, sourcePage } from "./catalog.js";
 import { lockKey } from "./sessions.js";
+import { startPicker } from "./picker.js";
+import { watchFrame } from "./watch.js";
 
 // The first release kept unopened extractor/quality previews in download history.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
@@ -21,15 +23,37 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 const pending = new Map();
 function update(tabId, action) {
   const key = "tab:" + tabId;
-  const work = (pending.get(key) || Promise.resolve()).then(async () => {
+  const work = (pending.get(key) || Promise.resolve()).catch(() => {}).then(async () => {
     const old = (await chrome.storage.session.get(key))[key] || {};
-    const next = action(old);
+    const next = await action(old);
+    if (next === undefined) return;
     if (next === null) await chrome.storage.session.remove(key);
-    else if (next) await chrome.storage.session.set({ [key]: next });
-  }).catch(error => console.warn("Could not update the tab's media list", error.message));
+    else await chrome.storage.session.set({ [key]: next });
+    const badge = s => s?.watch ? String(s.watch.found.length || "…") : "";
+    if (badge(next) !== badge(old)) {
+      await chrome.action.setBadgeText({ tabId, text: badge(next) }).catch(() => {});
+    }
+  });
   pending.set(key, work);
-  work.finally(() => { if (pending.get(key) === work) pending.delete(key); });
+  work.catch(error => console.warn("Could not update tab media", error.message))
+    .finally(() => { if (pending.get(key) === work) pending.delete(key); });
+  return work;
 }
+
+function addWatchResult(watch, url) {
+  if (!watch || watch.baseline.includes(url) || watch.found.includes(url) || watch.found.length >= 80) return watch;
+  return { ...watch, found: [...watch.found, url] };
+}
+function inject(tabId, func, args = [], documentIds) {
+  return chrome.scripting.executeScript({ target: documentIds ? { tabId, documentIds } : { tabId, allFrames: true }, injectImmediately: true, func, args });
+}
+async function installMode(tabId, func, token, documentIds) {
+  const target = documentIds ? { tabId, documentIds } : { tabId, allFrames: true };
+  const frames = await chrome.scripting.executeScript({ target, files: ["frame-players.js"], injectImmediately: true });
+  await inject(tabId, func, [token], frames.map(f => f.documentId));
+}
+const endPicker = () => globalThis.vidEoEndPick?.();
+const endWatch = () => globalThis.vidEoStopWatch?.();
 
 chrome.webRequest.onResponseStarted.addListener(details => {
   if (details.tabId < 0) return;
@@ -38,23 +62,85 @@ chrome.webRequest.onResponseStarted.addListener(details => {
   update(details.tabId, state => {
     const rows = state.rows || [];
     const old = rows.find(r => r.documentId === details.documentId && r.url === item.url);
-    if (old && old.size >= item.size && old.mime === item.mime) return;
-    return { ...state, rows: [...rows.filter(r => r !== old), { ...item, documentId: details.documentId }].slice(-80) };
+    const watch = addWatchResult(state.watch, item.url);
+    const probe = state.probe?.documentId === details.documentId && details.timeStamp >= state.probe.start && details.timeStamp <= state.probe.end;
+    if (old && old.size >= item.size && old.mime === item.mime && !probe && watch === state.watch) return;
+    return { ...state, ...(watch && { watch }), rows: [...rows.filter(r => r !== old),
+      { ...item, size: Math.max(item.size, old?.size || 0), documentId: details.documentId, observedAt: details.timeStamp }].slice(-80) };
   });
 }, { urls: ["http://*/*", "https://*/*"], types: ["media", "xmlhttprequest", "other", "object"] }, ["responseHeaders"]);
 
 chrome.webNavigation.onCommitted.addListener(d => {
-  if (d.frameId === 0) update(d.tabId, () => ({ page: d.url.split("#")[0] }));
-});
-chrome.webNavigation.onHistoryStateUpdated.addListener(d => {
-  if (d.frameId !== 0) return;
-  update(d.tabId, state => {
-    const url = d.url.split("#")[0];
-    if (state.page === url) return;
-    return { page: url, since: d.timeStamp, rows: [] };
+  if (d.frameId === 0) update(d.tabId, () => ({ page: d.url }));
+  else update(d.tabId, async state => {
+    if (state.watch) await installMode(d.tabId, watchFrame, state.watch.token, [d.documentId]).catch(() => {});
+    if (state.picker) await installMode(d.tabId, startPicker, state.picker, [d.documentId]).catch(() => {});
+    if (state.selected?.frameId === d.frameId) return { ...state, selected: null, probe: null };
   });
 });
+function routeChanged(d) {
+  if (d.frameId !== 0) return;
+  update(d.tabId, async state => {
+    if (state.page === d.url) return;
+    if (state.picker || state.watch) await inject(d.tabId, () => {
+      globalThis.vidEoEndPick?.(); globalThis.vidEoStopWatch?.();
+    }).catch(() => {});
+    return { page: d.url, since: d.timeStamp, rows: [] };
+  });
+}
+chrome.webNavigation.onHistoryStateUpdated.addListener(routeChanged);
+chrome.webNavigation.onReferenceFragmentUpdated.addListener(routeChanged);
 chrome.tabs.onRemoved.addListener(id => update(id, () => null));
+
+chrome.runtime.onMessage.addListener((m, sender, respond) => {
+  const popup = sender.url === chrome.runtime.getURL("popup.html");
+  const fromPage = sender.tab?.id >= 0 && sender.documentId && /^https?:/.test(sender.url);
+  if (!(popup && ["pick", "clearPick", "probe", "armWatch", "stopWatch"].includes(m.action)) &&
+      !(fromPage && ["finishPick", "watchedSource"].includes(m.action))) return;
+  const tabId = popup ? m.tabId : sender.tab.id;
+  (async () => {
+    if (m.action === "pick" || m.action === "armWatch") {
+      const token = crypto.randomUUID(), picking = m.action === "pick";
+      await update(tabId, async s => {
+        try { await installMode(tabId, picking ? startPicker : watchFrame, token); }
+        catch (error) {
+          await inject(tabId, picking ? endPicker : endWatch).catch(() => {});
+          throw error;
+        }
+        if (picking) return { ...s, picker: token };
+        const baseline = [...new Set([...(s.rows || []).map(r => r.url), ...m.baseline])].slice(-500);
+        return { ...s, watch: { token, found: [], baseline } };
+      });
+    } else if (m.action === "finishPick") {
+      await update(tabId, async s => {
+        if (s.picker !== m.token) return;
+        await inject(tabId, endPicker).catch(() => {});
+        const selected = m.playerId ? { playerId: m.playerId, documentId: sender.documentId, frameId: sender.frameId, title: m.title } : s.selected;
+        return { ...s, picker: null, selected, probe: null };
+      });
+    } else if (m.action === "clearPick") {
+      await update(tabId, async s => {
+        await inject(tabId, endPicker).catch(() => {});
+        return { ...s, selected: null, picker: null, probe: null };
+      });
+    } else if (m.action === "probe") {
+      await update(tabId, s => s.selected ? { ...s, probe: { ...s.selected, start: Date.now(), end: Date.now() + 15000 } } : undefined);
+    } else if (m.action === "stopWatch") {
+      await update(tabId, async s => {
+        await inject(tabId, endWatch).catch(() => {});
+        return { ...s, watch: null };
+      });
+    } else if (typeof m.url === "string" && m.url.length <= 8192 && /^(?:https?:|blob:)/.test(m.url)) {
+      await update(tabId, s => {
+        if (s.watch?.token !== m.token) return;
+        const watch = addWatchResult(s.watch, m.url);
+        if (watch !== s.watch) return { ...s, watch };
+      });
+    }
+    respond({ ok: true });
+  })().catch(error => respond({ ok: false, message: error.message }));
+  return true;
+});
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.url !== chrome.runtime.getURL("popup.html") || message.action !== "direct") return;

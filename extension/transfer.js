@@ -1,11 +1,13 @@
 import { formatBytes, safeName, sourceLink } from "./catalog.js";
-import { readPlaylist, writePart } from "./hls.js";
+import { cookieSite, siteCookies } from "./site-cookies.js";
+import { scanTab } from "./scan.js";
+import { mediaIdentity, readPlaylist, writePart } from "./hls.js";
 import { jobKey, lockKey, stage, clearStage, loadPlan, storePlan, refreshPlan, saveAssembled } from "./sessions.js";
 
 const $ = id => document.getElementById(id);
 const id = location.hash.slice(1);
 const status = message => { $("status").textContent = message; };
-let job, plan, variants, controller, port, busy = false;
+let job, plan, variants, controller, port, busy = false, finding = false;
 async function persist(fields) {
   job = { ...job, ...fields };
   await chrome.storage.local.set({ [jobKey(id)]: job });
@@ -13,16 +15,20 @@ async function persist(fields) {
 function controls() {
   const hls = job.kind === "hls" && !job.native;
   const complete = job.state === "complete";
+  if (busy || complete) $("cookie-retry").hidden = true;
   $("kind").textContent = hls ? "HLS download" : "yt-dlp download";
   $("start").hidden = complete || busy || !hls || !plan;
   $("start").textContent = job.state === "ready" ? "Save file…" : job.next ? "Resume download" : "Download";
   $("pause").hidden = !busy || !(controller || port);
   $("pause").disabled = false;
+  $("pause").textContent = finding ? "Cancel search" : "Pause";
   $("native").hidden = complete || busy || (hls && !!job.next) || job.state === "ready";
   $("native").textContent = hls ? "Use yt-dlp" : job.native ? "Resume with yt-dlp" : "Download with yt-dlp";
   $("quality-row").hidden = !variants || !!job.total;
   $("quality").disabled = busy;
+  $("native").disabled = !!variants && $("quality").selectedIndex < 0;
   $("refresh").hidden = !hls || busy || !job.total || job.next >= job.total || complete;
+  $("recover").hidden = $("refresh").hidden || !job.page?.url || !plan;
   $("progress").hidden = !job.total || complete;
   if (job.total) { $("progress").max = job.total; $("progress").value = job.next || 0; }
 }
@@ -30,7 +36,7 @@ function checkpointText() {
   return (job.next || 0) + " of " + job.total + " parts · " + (formatBytes(job.bytes) || "0 B");
 }
 async function finish(filename) {
-  await persist({ state: "complete", url: "", filename });
+  await persist({ state: "complete", url: "", variantUrl: null, audioUrls: null, filename });
   sessionStorage.removeItem(jobKey(id));
   status("Saved " + filename);
   if (job.kind === "hls") {
@@ -41,6 +47,9 @@ async function finish(filename) {
 async function selectVariant() {
   const variant = variants?.[Number($("quality").value)];
   plan = null;
+  job.variantUrl = variant?.url || null;
+  job.audioUrls = variant?.audioUrls || [];
+  job.variantBitrate = variant?.bitrate;
   if (variant?.separate) throw new Error("This quality has separate tracks. Use yt-dlp to merge them.");
   const next = await readPlaylist(variant?.url || job.url, AbortSignal.timeout(16000));
   if (next.variants) throw new Error("This stream uses nested playlists. Use yt-dlp.");
@@ -58,16 +67,29 @@ async function initialize() {
   }
   if (job.total) {
     plan = await loadPlan(id);
+    if (job.state === "downloading") await persist({ state: "paused" });
     status(job.state === "ready" ? "All parts are ready. Choose where to save the video." : "Paused · " + checkpointText());
     return;
   }
   const initial = await readPlaylist(job.url, AbortSignal.timeout(16000));
   variants = initial.variants;
+  if (!variants && job.variantUrl) throw new Error("The selected quality has disappeared. Scan the page again.");
   if (!variants) { plan = initial; status(plan.parts.length + " parts · " + plan.ext.toUpperCase() + ". Keep this tab open while downloading."); return; }
   for (const [index, v] of variants.entries()) {
     const label = [v.height && v.height + "p", v.bitrate && (v.bitrate / 1000000).toFixed(1) + " Mbps",
       v.separate && "Separate tracks"].filter(Boolean).join(" · ");
     $("quality").add(new Option(label || "Variant " + (index + 1), String(index)));
+  }
+  if (job.variantUrl) {
+    let matches = variants.filter(v => v.url === job.variantUrl);
+    if (!matches.length) matches = variants.filter(v => mediaIdentity(v.url) === mediaIdentity(job.variantUrl));
+    if (matches.length > 1) {
+      const tracks = urls => JSON.stringify((urls || []).map(mediaIdentity).sort());
+      matches = matches.filter(v => v.bitrate === job.variantBitrate && tracks(v.audioUrls) === tracks(job.audioUrls));
+    }
+    const index = matches.length === 1 ? variants.indexOf(matches[0]) : -1;
+    $("quality").selectedIndex = index;
+    if (index < 0) throw new Error("The selected quality changed. Choose an available quality to continue.");
   }
   await selectVariant();
 }
@@ -112,13 +134,15 @@ async function start() {
   } finally { busy = false; controller = null; controls(); }
 }
 
-async function nativeDownload() {
-  if (busy) return;
+async function nativeDownload(authenticated = false) {
+  if (busy || (variants && $("quality").selectedIndex < 0)) return;
   busy = true;
   $("setup").hidden = true;
+  $("cookie-retry").hidden = true;
   status("Connecting to the local site extractor…");
   let writes = Promise.resolve();
   try {
+    const cookies = authenticated ? await siteCookies(job.page?.url, job.url) : null;
     port = chrome.runtime.connectNative("org.video.downloader");
     controls();
     const result = await new Promise((resolve, reject) => {
@@ -130,10 +154,18 @@ async function nativeDownload() {
         }
         else if (m.type === "done") resolve(m.filename);
         else if (m.type === "paused") resolve(null);
+        else if (m.type === "auth_required") {
+          const host = cookieSite(job.page?.url, job.url);
+          if (host && !authenticated) {
+            $("cookie-retry").textContent = "Retry with cookies from " + host;
+            $("cookie-retry").hidden = false;
+          }
+          reject(new Error(host ? m.message : "Sign-in required. Open the source page and use Find with yt-dlp there."));
+        }
         else reject(new Error(m.message || "The extractor could not finish."));
       });
       port.onDisconnect.addListener(() => reject(new Error(chrome.runtime.lastError?.message || "The extractor disconnected.")));
-      port.postMessage({ action: "download", id, url: job.url, formatId: job.formatId, videoId: job.videoId });
+      port.postMessage({ ...(cookies && { cookies }), action: job.variantUrl ? "downloadVariant" : "download", variantUrl: job.variantUrl, audioUrls: job.audioUrls, id, url: job.url, formatId: job.formatId, videoId: job.videoId });
     });
     await writes;
     if (result) await finish(result);
@@ -143,9 +175,50 @@ async function nativeDownload() {
     const missing = /native messaging host|native host|access to the specified native/i.test(error.message);
     if (job.state !== "new") await persist({ state: "paused" });
     $("setup").hidden = !missing;
-    status(error.message);
+    status(job.variantUrl && /unrecognized/i.test(error.message) ? "Update the local VidEO helper to download this quality." : error.message);
   } finally { port?.disconnect(); port = null; busy = false; controls(); }
 }
+
+async function recover() {
+  if (busy || !plan || $("recover").hidden) return;
+  busy = finding = true;
+  controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]);
+  controls();
+  let verified = false;
+  try {
+    const transferTab = await chrome.tabs.getCurrent();
+    const source = await chrome.tabs.create({ url: job.page.url, active: true });
+    status("Looking for a fresh playlist on the source page. Press Play there if the video loads on demand.");
+    const attempted = new Map();
+    const preferred = [job.url, plan.mediaUrl].filter(Boolean).map(mediaIdentity);
+    while (!verified) {
+      signal.throwIfAborted();
+      const current = await chrome.tabs.get(source.id);
+      if (/^https?:/.test(current.url || "")) {
+        const result = await scanTab(source.id, { probeBlobs: false }).catch(() => ({ items: [] }));
+        const urls = [...new Set(result.items.filter(i => i.kind === "hls").map(i => i.url))];
+        urls.sort((a, b) => Number(preferred.includes(mediaIdentity(b))) - Number(preferred.includes(mediaIdentity(a))));
+        for (const url of urls) {
+          if (Date.now() - (attempted.get(url) || 0) < 10000) continue;
+          attempted.set(url, Date.now());
+          try { plan = await refreshPlan(id, plan, job.next, url, signal, { checkNext: true }); }
+          catch { signal.throwIfAborted(); continue; }
+          await persist({ url, state: "paused" });
+          verified = true;
+          break;
+        }
+      }
+      if (!verified) await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    await chrome.tabs.update(transferTab.id, { active: true });
+  } catch (error) {
+    status(signal.aborted ? (controller.signal.aborted ? "Search canceled." : "No matching playable playlist found in one minute.") +
+      " Saved parts are intact. You can paste a fresh playlist link below." : error.message);
+  } finally { busy = finding = false; controller = null; controls(); }
+  if (verified) await start();
+}
+$("recover").onclick = recover;
 
 $("install").textContent = "python native/install.py " + chrome.runtime.id;
 $("refresh-form").onsubmit = async event => {
@@ -175,7 +248,8 @@ $("quality").onchange = async () => {
   finally { busy = false; controls(); }
 };
 $("start").onclick = start;
-$("native").onclick = nativeDownload;
+$("native").onclick = () => nativeDownload();
+$("cookie-retry").onclick = () => nativeDownload(true);
 navigator.locks.request(lockKey(id), { ifAvailable: true }, async lock => {
   const key = jobKey(id);
   const draft = (await chrome.storage.session.get(key))[key];
@@ -193,6 +267,17 @@ navigator.locks.request(lockKey(id), { ifAvailable: true }, async lock => {
   }
   try { await initialize(); } catch (error) { status(error.message); }
   controls();
+  const intent = "recover:" + id;
+  async function consumeIntent() {
+    const stamp = (await chrome.storage.session.get(intent))[intent];
+    if (!stamp) return;
+    await chrome.storage.session.remove(intent);
+    if (Date.now() - stamp < 30000) await recover();
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "session" && changes[intent]?.newValue) consumeIntent().catch(error => status(error.message));
+  });
+  await consumeIntent();
   if (autoStart) await nativeDownload();
   // Closing this page releases the lock, even when Chrome exits mid-transfer.
   await new Promise(() => {});

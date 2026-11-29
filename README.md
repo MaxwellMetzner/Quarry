@@ -10,6 +10,12 @@ VidEO is an unpacked Chrome extension that finds video sources on the current pa
 
 The extension runs from the folder you selected. Keep that folder in place and reload the extension after updating the checkout. It runs directly from source.
 
+## Choose a player
+
+- On pages with multiple videos, select **Pick a video**, hover over the player, and click its outline. Press **Esc** to cancel. Reopen VidEO to see the selected player's results first. **Play & scan this player** requests playback from that player. **Clear selection** restores the page-wide ranking.
+- **Watch while I press Play** closes the popup so you can operate the site yourself. The toolbar badge shows an ellipsis while waiting and a count as it discovers new media URLs in that tab. Reopen VidEO to see the marked results or select **Stop watching**. Navigating away or closing the tab ends the watch.
+- Sources declared by one player and renditions listed in one HLS master appear together. Use the quality menu on the result to choose the file or stream to download. The recommendation gives a short reason. **Likely** and **Possible** indicate an inferred connection between a player and network traffic. Multiple possible streams remain individually selectable.
+
 ## Download and resume
 
 | Source | Download flow | What survives an interruption |
@@ -23,7 +29,7 @@ The compact results show resolution, running time, and file size when available.
 ### When a media URL expires
 
 - **Chrome file downloads.** Resume uses the original Chrome download ID and URL. When the server requires a replacement URL, open the source page and scan again to start a fresh file. Chrome's resume API accepts the download ID alone. [Chrome Downloads API](https://developer.chrome.com/docs/extensions/reference/api/downloads#method-resume)
-- **HLS.** Reopen the saved transfer and use **Open source page**. Play the video and scan it again. Expand the HLS result, select **Copy playlist URL**, and paste it under **Refresh an expired playlist link** in the transfer tab. VidEO checks the playlist's segment identities, sequence when available, durations, and byte ranges. It reads back the last saved part and any saved MP4 initialization data to compare their bytes. After a match, **Resume download** continues at the next part. A different cut, rendition, CDN path, or unrecognized token parameter can require a fresh download.
+- **HLS.** Select **Find fresh link & resume** on a paused transfer in **Downloads**. VidEO opens the saved source page and looks for a compatible playlist for up to one minute. Press Play there if the site loads its playlist on demand. After verification, downloading continues from the next part. You can also paste a playlist URL under **Refresh an expired playlist link** and resume manually. VidEO checks the playlist's segment identities, sequence when available, durations, and byte ranges. It reads back the last saved part and any saved MP4 initialization data to compare their bytes. A different cut, rendition, CDN path, or unrecognized token parameter can require a fresh download.
 - **yt-dlp.** A page-based transfer asks the site for the selected media again on resume. If the job started from a directly supplied, expired manifest, use **Find with yt-dlp** on the original video page for a new job.
 
 HLS transfers run in a dedicated tab, so closing the toolbar popup is fine. Closing the transfer tab stops work. The final save streams the staged parts to a file in playlist order, then removes the staging files. Allow space for both the staged video and the final copy. **Forget** removes a history entry and any staged browser parts while preserving saved files.
@@ -41,6 +47,12 @@ Install the FFmpeg and ffprobe executables on your PATH for separate audio and v
 
 The installer copies the adapter to a per-user directory and registers it for the supplied extension ID. It supports Google Chrome on Windows, macOS, and Linux. Keep the Python environment used for installation. Rerun the installer after changing interpreters, moving the unpacked extension, or updating the adapter. [Chrome native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
 
+### Signed-in videos
+
+VidEO first asks yt-dlp to inspect or download without sharing Chrome cookies. When the helper reports a sign-in requirement, the toolbar or transfer offers **Retry with cookies from** followed by the source hostname. Sign in on the source site first. Chrome may prompt for the optional cookies permission the first time you use this action.
+
+The retry asks Chrome for unpartitioned cookies applicable to the requested page URL. VidEO offers it for HTTPS requests with the same origin as the scanned page, and for local development on loopback. It sends the cookies through Chrome's native messaging connection to a temporary, in-memory yt-dlp cookie jar. The helper limits them to the request host, preserves path and expiry, and prevents a downloader subprocess from receiving cookie arguments. Each new lookup or download starts without browser cookies. An ordinary network failure, generic HTTP 403, or bot challenge leaves the usual yt-dlp error visible. [Chrome Cookies API](https://developer.chrome.com/docs/extensions/reference/api/cookies) · [yt-dlp authentication FAQ](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp)
+
 ## Discovery and design
 
 - **Find the underlying source.** Scan HTML video elements, source alternatives, open shadow trees, accessible frames, Open Graph metadata, JSON-LD VideoObjects, links, and resource timing entries. Observe HTTP media response headers so a CDN URL with an opaque path can be recognized by MIME type. Preserve the original query string on signed URLs. The layered fallback follows yt-dlp's generic extractor design. [yt-dlp generic extractor](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/generic.py)
@@ -53,7 +65,7 @@ The installer copies the adapter to a per-user directory and registers it for th
 
 VidEO requests HTTP and HTTPS host access because page frames and video CDNs often use different origins. The service worker observes media response metadata while pages load, including requests made before you open the popup. It keeps up to 80 candidate responses per tab in Chrome session storage, keyed by document, and clears tab records on navigation or close. Chrome's site-access settings can limit what it sees. [Chrome webRequest permissions](https://developer.chrome.com/docs/extensions/reference/api/webRequest)
 
-Opening the popup scans the page and may fetch media metadata and playlists. Playback is requested only when you select **Play & scan**. Transfer history stays in this Chrome profile. Unfinished stream jobs retain the signed media addresses needed to resume. After completion, VidEO keeps the scanned page link with the history entry until you forget it. A page URL can itself contain a token. Browser requests use Chrome's normal cookie rules. The local Python helper imports yt-dlp and uses its own HTTP session. **Find with yt-dlp** calls `extract_info(..., download=False)` and returns the chosen format's metadata to Chrome. Downloading from that result runs the selected format against the page again.
+Opening the popup scans the page and may fetch media metadata and playlists. Playback is requested only when you select **Play & scan**. Transfer history stays in this Chrome profile. Unfinished stream jobs retain the signed media addresses needed to resume. After completion, VidEO keeps the scanned page link with the history entry until you forget it. A page URL can itself contain a token. Browser requests use Chrome's normal cookie rules. The local Python helper imports yt-dlp and uses its own HTTP session. The signed-in retry reads site cookies only when selected. VidEO keeps cookie values out of history and extension storage. **Find with yt-dlp** calls `extract_info(..., download=False)` and returns the chosen format's metadata to Chrome. Downloading from that result runs the selected format against the page again.
 
 ## Verification
 
@@ -64,6 +76,6 @@ npm ci
 npm test
 ~~~
 
-The browser smoke test needs Chrome for Testing and FFmpeg. Set `CHROME_BIN` and `FFMPEG` to the executable paths, then run `npm run test:browser`. It exercises the toolbar, a click-to-load player, source-page links, and direct-file pause/resume in a disposable profile. It expires an HLS token across a browser restart, checks rejection of changed media, then compares the recovered file byte for byte. For automation it uses a browser file handle in place of the operating-system picker and a test transport for the toolbar's native messages.
+The browser smoke test needs Chrome for Testing and FFmpeg. Set `CHROME_BIN` and `FFMPEG` to the executable paths, then run `npm run test:browser`. It exercises the picker, targeted playback, manual watch badges, grouped quality downloads, source-page links, and direct-file pause/resume in a disposable profile. It expires an HLS token across a browser restart, checks rejection of changed media, then compares the recovered file byte for byte. For automation it uses a browser file handle in place of the operating-system picker and test doubles for native messaging, cookie access and the permission prompt.
 
-With yt-dlp installed in your Python environment, `python tests/native_smoke.py` exercises the actual Python host against a local video server. It checks pause, a nonzero HTTP Range request on resume, and the final file bytes. It inspects a DASH manifest, downloads the selected format, and decodes the merged audio and video with FFmpeg. The test uses a temporary home directory.
+With yt-dlp installed in your Python environment, `python tests/native_smoke.py` exercises the actual Python host against a local video server. It checks pause, a nonzero HTTP Range request on resume, and the final file bytes. It inspects a DASH manifest, downloads the selected format, and decodes the merged audio and video with FFmpeg. It also downloads a selected lower HLS rendition with separate audio and retries a cookie-protected HTTP 401 fixture. The test uses a temporary home directory.

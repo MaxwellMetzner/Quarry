@@ -42,6 +42,7 @@ export function parsePlaylist(text, base) {
         const audioOnly = !height && stream.CODECS && /^(?:(?:mp4a|ac-3|ec-3|opus|flac)[^,]*,?)+$/i.test(stream.CODECS);
         if (!audioOnly) variants.push({ url: resource(line, base), width, height,
           bitrate: Number(stream["AVERAGE-BANDWIDTH"] || stream.BANDWIDTH) || 0,
+          audioUrls: external.filter(a => a.TYPE === "AUDIO" && a["GROUP-ID"] === stream.AUDIO).map(a => resource(a.URI, base)),
           separate: external.some(a => ["AUDIO", "VIDEO"].includes(a.TYPE) && stream[a.TYPE] === a["GROUP-ID"]) });
         else renditions.push(resource(line, base));
         stream = null;
@@ -108,7 +109,7 @@ export function sameLayout(old, fresh) {
 }
 
 export async function readManifestText(url, signal) {
-  const response = await fetch(url, { credentials: "include", signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+  const response = await fetch(url, { credentials: "include", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
   if (!response.ok) throw new Error("Playlist request returned HTTP " + response.status + ". Replay the video and scan again.");
   const reader = response.body.getReader();
   let text = "", size = 0;
@@ -133,7 +134,7 @@ export async function readPlaylist(url, signal) {
 export async function writePart(part, ext, index, writable, signal) {
   try {
     const headers = part.range ? { Range: "bytes=" + part.range.start + "-" + part.range.end } : {};
-    const response = await fetch(part.url, { credentials: "include", headers, signal });
+    const response = await fetch(part.url, { credentials: "include", cache: "no-store", headers, signal });
     if (!response.ok) throw new Error("Segment request returned HTTP " + response.status + ".");
     if (part.range) {
       const expected = "bytes " + part.range.start + "-" + part.range.end + "/";

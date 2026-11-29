@@ -1,10 +1,14 @@
-import { associateStreams, fileExtension, formatBytes, formatDuration, rankedCandidates, safeName, sourcePage } from "./catalog.js";
-import { scanFrame, saveBlob } from "./discovery.js";
+import { associateStreams, compareCandidates, fileExtension, formatBytes, formatDuration, groupCandidates, rankedCandidates, recommendationReason, safeName, sourcePage } from "./catalog.js";
+import { saveBlob } from "./discovery.js";
 import { enrichCandidates } from "./metadata.js";
+import { cookieSite, siteCookies } from "./site-cookies.js";
+import { scanTab } from "./scan.js";
 import { requestPlayback } from "./playback.js";
 
 const $ = id => document.getElementById(id);
-let tab, scanning, inspected, browserItems = [];
+let tab, scanning, inspected, pageState = {}, browserItems = [];
+const choices = new Map();
+const optionId = item => JSON.stringify([item.kind, item.url, item.variantUrl, item.audioUrls, item.bitrate]);
 const labels = { hls: "HLS", dash: "DASH", blob: "Blob", stream: "Player", file: "Video file", native: "yt-dlp" };
 
 function displayName(item) {
@@ -35,7 +39,8 @@ async function download(item) {
   if (item.kind === "native") { await startInspected(); return; }
   if (["hls", "dash", "stream"].includes(item.kind)) {
     const page = /^https?:\/\//.test(item.frameUrl) ? item.frameUrl : tab.url;
-    await openTransfer(item.kind, item.kind === "stream" ? page : item.url, title, { autoStart: item.kind !== "hls" });
+    await openTransfer(item.kind, item.kind === "stream" ? page : item.url, title, { autoStart: item.kind !== "hls", variantUrl: item.variantUrl || null,
+      audioUrls: item.audioUrls, variantBitrate: item.bitrate });
     return;
   }
   const ext = fileExtension(item);
@@ -65,33 +70,64 @@ function render() {
   } else if (inspected) {
     items.push({ ...inspected, url: tab.url, kind: "native", source: "yt-dlp" });
   }
-  items = rankedCandidates(items);
-  const best = items.find(i => i.kind !== "stream" && !i.problem);
+  const groups = groupCandidates(associateStreams(rankedCandidates(items), pageState.selected, pageState.probe));
+  for (const g of groups) g.active = g.options.find(o => optionId(o) === choices.get(g.key)) || g.options[0];
+  groups.sort((a, b) => compareCandidates(a.active, b.active));
+  const eligible = groups.map(g => g.active).filter(i => i.kind !== "stream" && !i.problem &&
+    (!pageState.selected || ["selected", "likely"].includes(i.match)));
+  const [best, runner] = eligible;
   const expanded = new Set([...$("results").querySelectorAll("details[open]")].map(el => el.parentElement.dataset.source));
   $("results").replaceChildren();
-  $("status").textContent = items.length ? items.length + (items.length === 1 ? " source found" : " sources found") :
+  $("status").textContent = groups.length ? groups.length + (groups.length === 1 ? " result found" : " results found") :
     "No video found yet. Try Play & scan to load the player.";
-  for (const item of items) {
+  if (pageState.selected && groups.length && !best) {
+    $("status").textContent += " · No clear download for the picked player. Try Play & scan this player.";
+  }
+  for (const group of groups) {
+    const item = group.active;
+    const recommended = item === best;
     const card = document.createElement("article");
-    card.dataset.source = item.kind + " " + item.url;
+    card.dataset.source = group.key;
     const text = (tag, cls, value, parent = card) => {
       const el = document.createElement(tag); el.className = cls; el.textContent = value; parent.append(el); return el;
     };
     const heading = text("div", "source-heading", "");
     const name = text("h2", "", displayName(item), heading);
     name.title = name.textContent;
-    if (item === best) { card.className = "best"; text("span", "pick", "Recommended", heading); }
+    if (recommended) { card.className = "best"; text("span", "pick", "Recommended", heading); }
     const format = item.kind === "file" && fileExtension(item) ? fileExtension(item).toUpperCase() : labels[item.kind];
     const meta = [format, item.height && item.height + "p", formatDuration(item.duration),
       item.size ? (item.estimated ? "≈ " : "") + formatBytes(item.size) : ""].filter(Boolean).join(" · ");
     const host = new URL(item.url.startsWith("blob:") ? item.url.slice(5) : item.url, tab.url).hostname;
-    const button = text("button", item === best ? "" : "quiet",
+    const button = text("button", recommended ? "" : "quiet",
       item.kind === "stream" || item.kind === "dash" ? "Use yt-dlp" : item.kind === "hls" ? "Open stream" : "Download");
     button.addEventListener("click", async () => {
       button.disabled = true;
       try { await download(item); } catch (error) { notify(error.message); }
       finally { button.disabled = false; }
     });
+    if (group.options.length > 1) {
+      const quality = text("select", "quality-choice", "");
+      quality.setAttribute("aria-label", "Quality for " + name.textContent);
+      const names = group.options.map(o => [o.height && o.height + "p", o.bitrate && +(o.bitrate / 1000000).toFixed(2) + " Mbps",
+        o.kind === "file" ? fileExtension(o)?.toUpperCase() : labels[o.kind], o.separate && "Separate tracks"].filter(Boolean).join(" · "));
+      for (const [index, o] of group.options.entries()) {
+        const label = names[index] || "Source";
+        const suffix = names.indexOf(names[index]) !== names.lastIndexOf(names[index]) ? " · Option " + (index + 1) : "";
+        quality.add(new Option(label + suffix, optionId(o)));
+      }
+      quality.value = optionId(item);
+      quality.onchange = () => {
+        choices.set(group.key, quality.value);
+        render();
+        [...$("results").children].find(c => c.dataset.source === group.key)?.querySelector("select")?.focus();
+      };
+    }
+    const reason = recommended ? recommendationReason(best, runner) :
+      ({ selected: "Declared by the player you picked", likely: "Likely player match", possible: "Possible player match" })[item.match];
+    if (reason) text("p", "reason", reason);
+    if (pageState.watch && group.options.some(o => pageState.watch.found.includes(o.url) || pageState.watch.found.includes(o.variantUrl)))
+      text("p", "reason", "Found while watching");
     const details = text("details", "source-details", "");
     details.open = expanded.has(card.dataset.source);
     text("summary", "", meta, details);
@@ -114,6 +150,7 @@ async function scan() {
   const controller = new AbortController();
   scanning = controller;
   inspected = null;
+  $("cookie-retry").hidden = true;
   $("extractor").disabled = false;
   $("setup").hidden = true;
   $("rescan").disabled = true;
@@ -125,22 +162,43 @@ async function scan() {
     $("site").textContent = new URL(tab.url).hostname;
     $("extractor").hidden = false;
     $("play").hidden = false;
-    const key = "tab:" + tab.id;
-    const state = (await chrome.storage.session.get(key))[key] || {};
-    const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: scanFrame, args: [state.since || 0] });
-    const ids = new Set(frames.map(f => f.documentId));
-    const rows = frames.flatMap(f => (f.result?.rows || []).map(row => ({ ...row, documentId: f.documentId, frameUrl: f.result.url })));
-    rows.push(...(state.rows || []).filter(row => ids.has(row.documentId)));
-    browserItems = rankedCandidates(rows);
+    const result = await scanTab(tab.id);
+    if (controller.signal.aborted) return;
+    pageState = result.state;
+    $("tools").hidden = false;
+    $("clear").hidden = !pageState.selected;
+    $("selection").hidden = !pageState.selected;
+    $("selection").textContent = pageState.selected ? "Picked player · " + pageState.selected.title : "";
+    $("play").textContent = pageState.selected ? "Play & scan this player" : "Play & scan";
+    $("watch").textContent = pageState.watch ? "Stop watching (" + pageState.watch.found.length + " found)" : "Watch while I press Play";
+    browserItems = result.items;
     render();
     const items = await enrichCandidates(browserItems, controller.signal);
-    if (!controller.signal.aborted) { browserItems = associateStreams(items); render(); }
+    if (!controller.signal.aborted) { browserItems = items; render(); }
   } catch (error) {
+    if (controller.signal.aborted) return;
     $("results").replaceChildren();
     $("status").textContent = error.message;
   } finally { if (!controller.signal.aborted && !$("play").disabled) $("rescan").disabled = false; }
 }
 
+async function mode(action, fields = {}) {
+  const result = await chrome.runtime.sendMessage({ action, tabId: tab.id, ...fields });
+  if (!result?.ok) throw new Error(result?.message || "The page changed. Scan again.");
+}
+function pageAction(id, run) {
+  $(id).onclick = async () => {
+    $(id).disabled = true;
+    try { await run(); } catch (error) { notify(error.message); }
+    finally { $(id).disabled = false; }
+  };
+}
+pageAction("pick", async () => { await mode("pick"); window.close(); });
+pageAction("clear", async () => { await mode("clearPick"); await scan(); });
+pageAction("watch", async () => {
+  if (pageState.watch) { await mode("stopWatch"); await scan(); }
+  else { await mode("armWatch", { baseline: browserItems.flatMap(i => [i.url, ...(i.variants || []).map(v => v.url)]) }); window.close(); }
+});
 $("rescan").addEventListener("click", scan);
 $("play").addEventListener("click", async () => {
   const targetTab = tab.id;
@@ -148,7 +206,8 @@ $("play").addEventListener("click", async () => {
   $("rescan").disabled = true;
   try {
     notify("Requesting playback and watching for media…");
-    const result = await requestPlayback(targetTab);
+    if (pageState.selected) await mode("probe");
+    const result = await requestPlayback(targetTab, pageState.selected);
     if (result !== "playing" && result !== "requested") {
       notify("Press Play on the page, then select Scan again. This player needs a manual click.");
       return;
@@ -158,14 +217,23 @@ $("play").addEventListener("click", async () => {
   } catch (error) { notify(error.message); }
   finally { $("play").disabled = false; $("rescan").disabled = false; }
 });
-$("extractor").addEventListener("click", async () => {
+async function inspectSite(authenticated = false) {
   const current = scanning;
   $("extractor").disabled = true;
   $("setup").hidden = true;
+  $("cookie-retry").hidden = true;
   notify("Looking up this page with your local yt-dlp helper…");
   try {
-    const video = await chrome.runtime.sendNativeMessage("org.video.downloader", { action: "inspect", url: tab.url });
+    const url = tab.url;
+    const cookies = authenticated ? await siteCookies(url, url) : null;
+    const video = await chrome.runtime.sendNativeMessage("org.video.downloader", { action: "inspect", url, ...(cookies && { cookies }) });
     if (current !== scanning) return;
+    if (video?.type === "auth_required" && !authenticated && cookieSite(url, url)) {
+      $("cookie-retry").textContent = "Retry with cookies from " + new URL(url).hostname;
+      $("cookie-retry").hidden = false;
+      notify("yt-dlp needs a signed-in session. Retry to share this site's cookies with the local helper for this lookup.");
+      return;
+    }
     if (video?.type !== "video") throw new Error(video?.message || "Update the VidEO helper to scan from the toolbar.");
     inspected = video;
     render();
@@ -177,6 +245,8 @@ $("extractor").addEventListener("click", async () => {
     $("setup").hidden = !setup;
     notify(setup ? "Install or update the local yt-dlp helper to scan this page." : error.message);
   } finally { if (current === scanning) $("extractor").disabled = false; }
-});
+}
+$("extractor").onclick = () => inspectSite();
+$("cookie-retry").onclick = () => inspectSite(true);
 $("install").textContent = "python native/install.py " + chrome.runtime.id;
 scan();

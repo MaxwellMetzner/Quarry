@@ -91,8 +91,10 @@ export async function enrichCandidates(items, signal) {
         let plan = await playlist(item.url);
         const top = plan.variants?.[0];
         if (top) {
-          for (const v of plan.variants) children.add(v.url);
-          for (const url of plan.renditions) children.add(url);
+          item.variants = plan.variants;
+          for (const url of [...plan.variants.map(v => v.url), ...plan.renditions]) {
+            children.add(JSON.stringify([item.documentId, url]));
+          }
           item.height = top.height || item.height;
           item.bitrate = top.bitrate;
           plan = await playlist(top.url);
@@ -112,5 +114,5 @@ export async function enrichCandidates(items, signal) {
     }
   }
   await Promise.all([work(), work(), work(), work()]);
-  return items.filter(item => !children.has(item.url));
+  return items.filter(item => item.playerId || !children.has(JSON.stringify([item.documentId, item.url])));
 }
