@@ -1,5 +1,6 @@
 import { formatBytes, safeName, sourceLink } from "./catalog.js";
 import { cookieSite, siteCookies } from "./site-cookies.js";
+import { nativeProgress } from "./helper-results.js";
 import { scanTab } from "./scan.js";
 import { mediaIdentity, readPlaylist, writePart } from "./hls.js";
 import { jobKey, lockKey, stage, clearStage, loadPlan, storePlan, refreshPlan, saveAssembled } from "./sessions.js";
@@ -36,7 +37,7 @@ function checkpointText() {
   return (job.next || 0) + " of " + job.total + " parts · " + (formatBytes(job.bytes) || "0 B");
 }
 async function finish(filename) {
-  await persist({ state: "complete", url: "", variantUrl: null, audioUrls: null, filename });
+  await persist({ state: "complete", url: "", variantUrl: null, audioUrls: null, progress: null, filename });
   sessionStorage.removeItem(jobKey(id));
   status("Saved " + filename);
   if (job.kind === "hls") {
@@ -63,6 +64,7 @@ async function initialize() {
   if (origin) $("title").after(origin);
   if (job.state === "complete") { status("Saved " + job.filename); return; }
   if (job.kind !== "hls" || job.native) {
+    if (job.state === "downloading") await persist({ state: "paused" });
     status("yt-dlp saves the video in Downloads/VidEO. Downloads can resume when the source supports it."); return;
   }
   if (job.total) {
@@ -148,9 +150,14 @@ async function nativeDownload(authenticated = false) {
     const result = await new Promise((resolve, reject) => {
       port.onMessage.addListener(m => {
         if (m.type === "progress") {
-          status(m.message);
-          const progress = Number.isFinite(m.bytes) ? { trackBytes: m.bytes, trackTotal: m.total || 0 } : {};
-          writes = writes.then(() => persist({ native: true, state: "downloading", ...progress }));
+          status(nativeProgress(m));
+          const progress = { stage: m.stage || "", bytes: m.bytes || 0, total: m.total || 0,
+            speed: m.speed || 0, eta: m.eta ?? null };
+          $("progress").hidden = false;
+          if (progress.total > 0) { $("progress").max = progress.total; $("progress").value = progress.bytes; }
+          else $("progress").removeAttribute("value");
+          writes = writes.then(() => persist({ native: true, state: "downloading", progress,
+            trackBytes: progress.bytes, trackTotal: progress.total }));
         }
         else if (m.type === "done") resolve(m.filename);
         else if (m.type === "paused") resolve(null);
@@ -165,7 +172,9 @@ async function nativeDownload(authenticated = false) {
         else reject(new Error(m.message || "The extractor could not finish."));
       });
       port.onDisconnect.addListener(() => reject(new Error(chrome.runtime.lastError?.message || "The extractor disconnected.")));
-      port.postMessage({ ...(cookies && { cookies }), action: job.variantUrl ? "downloadVariant" : "download", variantUrl: job.variantUrl, audioUrls: job.audioUrls, id, url: job.url, formatId: job.formatId, videoId: job.videoId });
+      port.postMessage({ ...(cookies && { cookies }), action: job.variantUrl ? "downloadVariant" : "download",
+        variantUrl: job.variantUrl, audioUrls: job.audioUrls, id, url: job.url,
+        formatId: job.formatId, videoId: job.videoId, caption: job.caption });
     });
     await writes;
     if (result) await finish(result);
@@ -278,7 +287,10 @@ navigator.locks.request(lockKey(id), { ifAvailable: true }, async lock => {
     if (area === "session" && changes[intent]?.newValue) consumeIntent().catch(error => status(error.message));
   });
   await consumeIntent();
-  if (autoStart) await nativeDownload();
+  if (autoStart) {
+    if (job.kind !== "hls" || variants?.[$("quality").selectedIndex]?.separate) await nativeDownload();
+    else if (plan) await start();
+  }
   // Closing this page releases the lock, even when Chrome exits mid-transfer.
   await new Promise(() => {});
 });

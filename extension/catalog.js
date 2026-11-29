@@ -97,27 +97,29 @@ export function responseCandidate(details) {
 
 const evidence = { Player: 5, Metadata: 4, Network: 3, Resource: 2, Link: 1 };
 
-function score(x) {
+function score(x, preferredLanguage) {
   const preview = /(?:^|[\s/_.-])(preview|teaser|advert|preroll|thumbnail)(?:$|[\s/_.-])/i.test(
     new URL(x.url).pathname + " " + (x.title || ""));
   return [({ selected: 3, likely: 2, possible: 1 })[x.match] || 0, Number(x.kind !== "stream" && !x.problem),
     Number(!preview), Number(!!x.playing), Number(x.area >= 320 * 180 || x.source === "Metadata"),
-    x.height || 0, x.size || 0, x.area || 0, evidence[x.source] || 0];
+    x.height || 0, Number(!!preferredLanguage && (x.track?.language || x.language) === preferredLanguage),
+    x.size || 0, x.area || 0, evidence[x.source] || 0];
 }
-export function compareCandidates(a, b) {
-  const left = score(a), right = score(b);
+export function compareCandidates(a, b, preferredLanguage) {
+  const left = score(a, preferredLanguage), right = score(b, preferredLanguage);
   for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return right[i] - left[i];
   return a.url.localeCompare(b.url);
 }
-export function recommendationReason(best, other) {
-  if (best.match === "selected") return "Declared by the player you picked";
+export function recommendationReason(best, other, preferredLanguage) {
+  if (best.match === "selected") return best.kind === "native" ? "yt-dlp matched the player you picked" : "Declared by the player you picked";
   if (best.match === "likely") return "Likely stream for the player you picked";
   if (best.likelyPlayer) return "Likely stream for the visible player";
   if (!other) return "Only available source";
-  const a = score(best), b = score(other);
+  const a = score(best, preferredLanguage), b = score(other, preferredLanguage);
   const reason = ["", "Available to download", "Other source appears to be a preview", "Currently playing",
     best.source === "Metadata" ? "Featured in page metadata" : "Visible on the page",
-    "Higher reported resolution", best.estimated || other.estimated ? "Larger estimated file" : "Larger reported file",
+    "Higher reported resolution", "Preferred audio language",
+    best.estimated || other.estimated ? "Larger estimated file" : "Larger reported file",
     "Larger visible player", "Stronger source evidence"];
   return reason[a.findIndex((n, i) => n !== b[i])] || "Equally ranked sources";
 }

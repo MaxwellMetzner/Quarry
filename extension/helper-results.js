@@ -4,6 +4,11 @@ export function helperSetupError(message) {
   return /native messaging host|native host|specified native|could not establish connection|unrecognized.*request|update the VidEO helper/i.test(message);
 }
 
+export function preferredCaption(video, preferences) {
+  const available = (video?.captions || []).filter(c => c.language === preferences.caption);
+  return available.find(c => !!c.automatic === !!preferences.captionAutomatic) || available[0];
+}
+
 export async function indexSources(items, hashes) {
   const urls = new Set(items.flatMap(i => [i.url, ...(i.variants || []).map(v => v.url)]));
   await Promise.all([...urls].filter(url => !hashes.has(url)).map(async url => {
@@ -16,14 +21,35 @@ export function addHelperFormats(groups, lookup, hashes, preferences) {
   if (lookup?.status !== "done") return;
   const { video, selected } = lookup;
   const urls = new Set(video.sourceHashes);
-  const matches = groups.filter(g => g.options.some(o => o.url === video.directUrl || urls.has(hashes.get(o.url)) ||
+  const matches = groups.filter(g => g.options.some(o => o.url === video.directUrl ||
+    (lookup.scope === "media" && o.url === lookup.url) || urls.has(hashes.get(o.url)) ||
     urls.has(hashes.get(o.variantUrl))));
   const picked = matches.filter(g => g.options.some(o => o.match === "selected"));
-  const matching = picked.length === 1 ? picked[0] : matches.length === 1 ? matches[0] : null;
+  const players = matches.filter(g => g.options.some(o => o.playerId));
+  const sameDocument = new Set(matches.map(g => g.options[0].documentId)).size === 1;
+  const canCombine = sameDocument && players.length <= 1;
+  const matching = picked.length === 1 ? picked[0] : canCombine ? players[0] || matches[0] : null;
   const group = matching || { key: JSON.stringify(["helper", lookup.url, video.videoId]), options: [] };
   const browser = matching?.options[0];
-  if (!matching) groups.push(group);
-  const targeted = selected && lookup.scope === "embed" && !groups.some(g => g.options.some(o =>
+  if (!matching) {
+    groups.push(group);
+  } else {
+    if (canCombine) {
+      for (const other of matches) {
+        if (other === matching) continue;
+        group.options.push(...other.options);
+        groups.splice(groups.indexOf(other), 1);
+      }
+    }
+    for (const option of group.options) {
+      option.duration ||= video.duration;
+      if (option.kind === "file" && option.url === video.directUrl) {
+        option.height ||= video.height;
+        if (!option.size) { option.size = video.size; option.estimated = video.estimated; }
+      }
+    }
+  }
+  const targeted = !matches.length && selected && lookup.scope === "embed" && !groups.some(g => g.options.some(o =>
     o.documentId === selected.documentId && o.playerId && o.playerId !== selected.playerId));
   const audio = video.audio || [];
   const formats = video.formats?.length ? video.formats : [video];
@@ -37,13 +63,7 @@ export function addHelperFormats(groups, lookup, hashes, preferences) {
       track, size, estimated: !!(f.estimated || track), playing: browser?.playing, area: browser?.area,
       match: browser?.match || (targeted ? "likely" : undefined) });
   }
-  group.options.sort((a, b) => {
-    if (a.kind === "native" && b.kind === "native" && a.height === b.height && preferences.audio) {
-      const preferred = o => (o.track?.language || o.language) === preferences.audio;
-      if (preferred(a) !== preferred(b)) return Number(preferred(b)) - Number(preferred(a));
-    }
-    return compareCandidates(a, b);
-  });
+  group.options.sort((a, b) => compareCandidates(a, b, preferences.audio));
 }
 
 export function nativeProgress(m) {

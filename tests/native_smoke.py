@@ -45,20 +45,26 @@ def main():
         hls("low", ["-i", str(media), "-vf", "scale=160:90", "-an", "-c:v", "libx264"])
         hls("high", ["-i", str(media), "-an", "-c:v", "copy"])
         hls("audio", ["-f", "lavfi", "-i", "sine=frequency=300", "-c:a", "aac"])
+        hls("spanish", ["-f", "lavfi", "-i", "sine=frequency=880", "-c:a", "aac"])
+        captions = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nFixture caption\n"
+        (media_dir / "french.vtt").write_text(captions, encoding="utf-8")
         (media_dir / "master.m3u8").write_text(
-            '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="audio",DEFAULT=YES,URI="audio.m3u8"\n'
-            '#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180,CODECS="avc1.42e01e,mp4a.40.2",AUDIO="a"\nhigh.m3u8\n'
-            '#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=160x90,CODECS="avc1.42e01e,mp4a.40.2",AUDIO="a"\nlow.m3u8\n')
+            '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="audio.m3u8"\n'
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Spanish",LANGUAGE="es",URI="spanish.m3u8"\n'
+            '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="fr",NAME="French",URI="french.vtt"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180,CODECS="avc1.42e01e,mp4a.40.2",AUDIO="a",SUBTITLES="subs"\nhigh.m3u8\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=160x90,CODECS="avc1.42e01e,mp4a.40.2",AUDIO="a",SUBTITLES="subs"\nlow.m3u8\n')
         binary_dir = root / "bin"
         binary_dir.mkdir()
         shutil.copy2(ffmpeg, binary_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
-        ranges = []
+        ranges, accessed, stages = [], [], []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
 
             def do_GET(self):
+                accessed.append(self.path)
                 if self.path == "/signed.mp4" and self.headers.get("Cookie") != "session=fixture":
                     self.send_error(401)
                     return
@@ -124,7 +130,9 @@ def main():
                     if message["type"] == "auth_required":
                         assert allow_auth, message
                         return message
-                    if message["type"] in ("paused", "done", "video"):
+                    if message["type"] == "progress":
+                        stages.append(message.get("stage"))
+                    if message["type"] in ("paused", "done", "video", "setup"):
                         return message
                     if pause and message["message"].startswith("Downloaded"):
                         time.sleep(.12)
@@ -136,6 +144,11 @@ def main():
                 proc.stdout.close()
 
         try:
+            setup_request = request
+            request = {"action": "setup"}
+            setup = run(False)
+            assert setup["ytDlp"] and setup["ffmpeg"]
+            request = setup_request
             assert run(True)["type"] == "paused"
             done = run(False)
             assert done["type"] == "done"
@@ -162,6 +175,23 @@ def main():
                                      check=True, capture_output=True).stderr
             assert b"160x90" in decoded and b"Audio:" in decoded
             print("Passed selected HLS quality and separate audio through the real yt-dlp helper")
+            request = dict(action="inspect", url=base + "/dash/master.m3u8")
+            choices = run(False)
+            low = next(v for v in choices["formats"] if v["height"] == 90)
+            spanish = next(a for a in choices["audio"] if a["language"] == "es")
+            french = next(c for c in choices["captions"] if c["language"] == "fr")
+            assert low["videoOnly"] and not french["automatic"]
+            request.update(action="download", id=str(uuid4()), videoId=choices["videoId"],
+                           formatId=low["formatId"] + "+" + spanish["formatId"], caption=french)
+            accessed.clear()
+            stages.clear()
+            movie = Path(run(False)["filename"])
+            sidecar, = movie.parent.glob("*" + request["id"] + "*.fr.vtt")
+            assert "Fixture caption" in sidecar.read_text(encoding="utf-8")
+            assert "/dash/spanish0.ts" in accessed and "/dash/audio0.ts" not in accessed
+            assert "/dash/low0.ts" in accessed and "/dash/high0.ts" not in accessed
+            assert {"video", "audio", "merging"} <= set(stages), stages
+            print("Passed native setup report, chosen video and audio language, caption sidecar and merge stages")
             request = dict(action="download", id=str(uuid4()), url=base + "/signed.mp4")
             assert run(False, allow_auth=True)["type"] == "auth_required"
             request["cookies"] = [{"name": "session", "value": "fixture", "path": "/", "secure": False},

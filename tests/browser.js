@@ -32,6 +32,32 @@ async function launch() {
   return { worker, base: worker.url().slice(0, worker.url().lastIndexOf("/")) };
 }
 
+// The browser and native-protocol suites exercise opposite sides of the native port.
+async function mockLookup(worker, config) {
+  await worker.evaluate(config => {
+    const test = globalThis.lookupTest = { urls: [] };
+    chrome.runtime.connectNative = () => {
+      let receive, closed = false;
+      return {
+        onMessage: { addListener: fn => { receive = fn; } }, onDisconnect: { addListener() {} },
+        disconnect() { closed = true; },
+        postMessage(m) {
+          if (m.action !== "inspect") throw Error("Expected an inspect request");
+          test.urls.push(m.url);
+          const deliver = () => {
+            if (closed) return;
+            if (config.auth && !m.cookies) receive({ type: "auth_required", message: "Sign in required" });
+            else if (config.auth && m.cookies[0].value !== "test-only") receive({ type: "error", message: "Wrong session" });
+            else receive(config.byUrl?.[m.url] || config.video);
+          };
+          if (config.hold) test.deliver = deliver;
+          else queueMicrotask(deliver);
+        }
+      };
+    };
+  }, config);
+}
+
 // Action popups are real DevTools targets but aren't tabs in Playwright's page list.
 async function toolbar(page, worker) {
   await page.bringToFront();
@@ -170,9 +196,19 @@ try {
   assert.doesNotMatch(listing, /Deferred film/);
   await popup("document.getElementById('play').click(); true");
   await poll(() => popup("!document.getElementById('play').disabled && document.getElementById('results').innerText.includes('Deferred film')"), "explicit playback discovery");
-  // Exercise the popup's response handling independently of per-user native host registration.
-  await popup("chrome.runtime.sendNativeMessage = async (host,m) => { if (m.action!=='inspect') throw Error('Expected metadata lookup'); return {type:'video',title:'Helper result',height:1080,duration:3604,size:123456789,estimated:true,videoId:'fixture',formatId:'hd'} }; document.getElementById('extractor').click(); true");
-  await poll(() => popup("document.getElementById('results').innerText.includes('Helper result')"), "inline yt-dlp result");
+  await mockLookup(worker, { hold: true, video: { type: "video", title: "Helper result", height: 1080,
+    duration: 3604, size: 123456789, estimated: true, videoId: "fixture", formatId: "hd" } });
+  await popup("document.getElementById('extractor').click();true");
+  await poll(() => worker.evaluate(() => !!globalThis.lookupTest.deliver), "native lookup started");
+  await popup("setTimeout(() => window.close(), 0);true");
+  await poll(() => worker.evaluate(async () => !(await chrome.runtime.getContexts({contextTypes:['POPUP']})).length), "closed search popup");
+  await worker.evaluate(() => globalThis.lookupTest.deliver());
+  await poll(() => worker.evaluate(async () => Object.values(await chrome.storage.session.get(null)).some(s => s.lookup?.status === "done")), "worker completed lookup");
+  popup = await toolbar(page, worker);
+  await poll(() => popup("document.getElementById('results').innerText.includes('Helper result')"), "saved lookup after reopening");
+  await popup("chrome.runtime.sendNativeMessage=async()=>({type:'setup',ytDlp:'fixture-version',ffmpeg:false,ffprobe:true});document.getElementById('check-helper').click();true");
+  await poll(() => popup("document.getElementById('helper-report').textContent.includes('Install FFmpeg')"), "targeted FFmpeg setup fix");
+  assert.match(await popup("document.getElementById('helper-report').textContent"), /fixture-version.*ffprobe available/);
   assert.match(await summary("Helper result"), /1080p.*1:00:04.*≈/);
   assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(k => k.startsWith("job:")).length), 0);
   const click = name => popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent===" +
@@ -276,6 +312,11 @@ try {
   await readPickedResults();
   assert.equal(await popup("document.querySelector('article.best h2').textContent"), "My film");
   assert.match(await popup("document.querySelector('article.best .reason').textContent"), /player you picked/);
+  await mockLookup(worker, { byUrl: { [players.url()]: { type: "video", title: "Other film on the page", videoId: "other" } },
+    video: { type: "video", title: "My film", videoId: "chosen", formatId: "direct" } });
+  await popup("document.getElementById('extractor').click();true");
+  await poll(() => popup("document.getElementById('notice').textContent.includes(\"picked player's source\")"), "lookup resolves selected media");
+  assert.deepEqual(await worker.evaluate(() => globalThis.lookupTest.urls), [players.url(), origin + "/film.mp4?high"]);
   await choose("My film", "360p");
   await click("My film");
   await poll(() => worker.evaluate(async () => (await chrome.downloads.search({})).some(d => d.url.endsWith("film.mp4?low"))), "chosen direct quality");
@@ -296,9 +337,8 @@ try {
   const qualityOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await click("Stream qualities");
   const qualityTransfer = await qualityOpened;
-  await qualityTransfer.getByRole("button", { name: "Download", exact: true }).waitFor();
+  await qualityTransfer.getByRole("button", { name: "Save file…" }).waitFor();
   assert.match(await qualityTransfer.locator("#quality option:checked").textContent(), /90p/);
-  await qualityTransfer.getByRole("button", { name: "Download", exact: true }).click();
   await verifySaved(qualityTransfer, "chosen-quality.mp4", fragmented);
   await scanPlayers();
   await popup("document.getElementById('watch').click();true");
@@ -324,6 +364,26 @@ try {
   await poll(() => popup("!document.getElementById('play').disabled"), "embedded playback");
   assert.equal(await embed.locator("#target").evaluate(() => !!window.chosenPlayed && !window.otherPlayed), true);
   assert.equal(await players.locator("#deferred").count(), 1);
+  const embedUrl = origin.replace("127.0.0.1", "localhost") + "/players";
+  const highUrl = origin.replace("127.0.0.1", "localhost") + "/film.mp4?high";
+  await mockLookup(worker, { video: { type: "video", title: "Embedded film", videoId: "embed", duration: 8,
+    sourceHashes: [hash(highUrl)], formats: [{ formatId: "picked-hd", height: 1080, videoOnly: true, ext: "mp4" }],
+    audio: [{ formatId: "en", language: "en" }, { formatId: "es", language: "es" }],
+    captions: [{ language: "fr", automatic: false }] } });
+  await popup("document.getElementById('extractor').click();true");
+  await poll(() => popup("document.getElementById('notice').textContent.includes('picked frame')"), "embed lookup");
+  assert.deepEqual(await worker.evaluate(() => globalThis.lookupTest.urls), [embedUrl]);
+  const options = await popup("[...document.querySelector('article.best .quality-choice').options].map(o=>o.textContent)");
+  assert.ok(options.some(o => o.includes("Merge audio")) && options.some(o => o.includes("720p")));
+  await popup("for(const [i,v] of ['es','fr'].entries()){const s=document.querySelectorAll('article.best .track-choice select')[i];s.value=v;s.dispatchEvent(new Event('change'));}true");
+  assert.deepEqual(await worker.evaluate(async () => (await chrome.storage.local.get("trackPreferences")).trackPreferences), { audio: "es", caption: "fr", captionAutomatic: false });
+  await mockLookup(worker, { hold: true, video: {type:"video", title:"Obsolete lookup"} });
+  await popup("document.getElementById('extractor').click();true");
+  await poll(() => worker.evaluate(() => !!globalThis.lookupTest.deliver), "lookup before frame navigation");
+  await embed.locator("#target").evaluate(() => history.pushState({}, "", "?new-video"));
+  await poll(async () => !(await state())?.lookup, "discarded lookup on frame navigation");
+  await worker.evaluate(() => globalThis.lookupTest.deliver());
+  assert.ok(!(await state())?.lookup);
   // Exercise the separate results window on Chrome versions that reject openPopup.
   await popup("document.getElementById('pick').click();true");
   await poll(async () => (await state())?.picker && await popupClosed(), "fallback picker");
@@ -348,14 +408,12 @@ try {
   console.log("Passed picker, scoped playback, group selection, selected download bytes and tab-specific watch badges");
   popup = await toolbar(mediaPage, worker);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "cookie retry scan");
+  await mockLookup(worker, { auth: true, video: { type: "video", title: "Authenticated film", videoId: "fixture", formatId: "hd" } });
   await popup(`window.testCookieReads=0;
     chrome.permissions.request = async () => true;
     Object.defineProperty(chrome,'cookies',{configurable:true,value:{getAll: async ({url}) => {
       window.testCookieReads++; if(!url.startsWith('http://127.0.0.1:'))throw Error('Unexpected site');
       return [{name:'session',value:'test-only',path:'/',secure:false}];}}});
-    chrome.runtime.sendNativeMessage=async (_,m)=>m.cookies?.[0].value==='test-only'
-      ? {type:'video',title:'Authenticated film',videoId:'fixture',formatId:'hd'}
-      : {type:'auth_required',message:'Login required'};
     document.getElementById('extractor').click();true`);
   await poll(() => popup("!document.getElementById('cookie-retry').hidden"), "sign-in retry offered");
   assert.equal(await popup("window.testCookieReads"), 0);
@@ -380,13 +438,20 @@ try {
           window.testNativeRequest = request;
           receive({ type: "progress", message: "Testing format handoff", bytes: 1234, total: 1234 });
           if (!request.cookies) receive({ type: "auth_required", message: "Sign in to download." });
-          else if (request.cookies[0].value === "transfer-test-only") receive({ type: "done", filename: "selected-format.mp4" });
+          else if (request.cookies[0].value === "transfer-test-only") {
+            receive({ type: "progress", stage: "audio", bytes: 1200, total: 2400, speed: 100, eta: 12 });
+            window.testMerge = () => receive({ type: "progress", stage: "merging" });
+            window.testFinish = () => receive({ type: "done", filename: "selected-format.mp4" });
+          }
         } };
     };
   });
   popup = await toolbar(mediaPage, worker);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "native handoff scan");
-  await popup("chrome.runtime.sendNativeMessage=async()=>({type:'video',title:'Selected native format',videoId:'fixture',formatId:'video+audio'});document.getElementById('extractor').click();true");
+  await mockLookup(worker, { video: { type: "video", title: "Selected native format", videoId: "fixture",
+    formats: [{ formatId: "video", height: 720, videoOnly: true }], audio: [{ formatId: "audio", language: "en" },
+      { formatId: "audio-es", language: "es" }], captions: [{ language: "fr", automatic: false }] } });
+  await popup("document.getElementById('extractor').click();true");
   await poll(() => popup("document.getElementById('results').innerText.includes('Selected native format')"), "selected format");
   const nativeOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await click("Selected native format");
@@ -394,10 +459,21 @@ try {
   await native.getByRole("button", { name: "Retry with cookies from 127.0.0.1" }).waitFor();
   assert.equal(await native.evaluate(() => window.testReadCount), 0);
   await native.locator("#cookie-retry").click();
+  await native.waitForFunction(() => document.querySelector("#status").textContent.includes("0:12 left on this track"));
+  const historyView = await context.newPage();
+  await historyView.goto(base + "/history.html");
+  const entry = historyView.locator("article").filter({ hasText: "Selected native format" });
+  await poll(async () => (await entry.innerText()).includes("Downloading audio"), "history audio stage");
+  assert.match(await entry.innerText(), /100 B\/s.*0:12/);
+  await native.evaluate(() => window.testMerge());
+  await poll(async () => (await entry.innerText()).includes("Merging video and audio"), "history merge stage");
+  assert.doesNotMatch(await entry.innerText(), /left on this track/);
+  await native.evaluate(() => window.testFinish());
   await native.waitForFunction(() => document.querySelector("#status").textContent === "Saved selected-format.mp4");
   assert.equal(await native.evaluate(() => window.testReadCount), 1);
   const handoff = await native.evaluate(() => window.testNativeRequest);
-  assert.equal(handoff.action, "download"); assert.equal(handoff.formatId, "video+audio");
+  assert.equal(handoff.action, "download"); assert.equal(handoff.formatId, "video+audio-es");
+  assert.deepEqual(handoff.caption, { language: "fr", automatic: false });
   assert.equal(handoff.videoId, "fixture"); assert.equal(handoff.url, mediaPage.url());
   const record = await worker.evaluate(async id => (await chrome.storage.local.get("job:" + id))["job:" + id], handoff.id);
   assert.ok(!JSON.stringify(record).includes("transfer-test-only"));

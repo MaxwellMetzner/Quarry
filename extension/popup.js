@@ -1,5 +1,5 @@
 import { associateStreams, compareCandidates, fileExtension, formatBytes, formatDuration, groupCandidates, rankedCandidates, recommendationReason, safeName, sourcePage } from "./catalog.js";
-import { addHelperFormats, helperSetupError, indexSources } from "./helper-results.js";
+import { addHelperFormats, helperSetupError, indexSources, preferredCaption } from "./helper-results.js";
 import { saveBlob } from "./discovery.js";
 import { enrichCandidates } from "./metadata.js";
 import { cookieSite, siteCookies } from "./site-cookies.js";
@@ -31,16 +31,16 @@ async function openTransfer(kind, url, title, selection = {}) {
   try { await chrome.tabs.create({ windowId: tab.windowId, url: chrome.runtime.getURL("transfer.html") + "#" + id }); }
   catch (error) { await chrome.storage.session.remove(key); throw error; }
 }
-async function download(item) {
+async function download(item, qualityChosen) {
   const title = displayName(item);
   if (item.kind === "native") {
-    const caption = pageState.lookup?.video?.captions?.find(c => c.language === preferences.caption);
+    const caption = preferredCaption(pageState.lookup?.video, preferences);
     await openTransfer("site", item.url, title, { formatId: item.formatId, videoId: item.videoId, caption, autoStart: true });
     return;
   }
   if (["hls", "dash", "stream"].includes(item.kind)) {
     const page = /^https?:\/\//.test(item.frameUrl) ? item.frameUrl : tab.url;
-    await openTransfer(item.kind, item.kind === "stream" ? page : item.url, title, { autoStart: item.kind !== "hls", variantUrl: item.variantUrl || null,
+    await openTransfer(item.kind, item.kind === "stream" ? page : item.url, title, { autoStart: item.kind !== "hls" || qualityChosen, variantUrl: item.variantUrl || null,
       audioUrls: item.audioUrls, variantBitrate: item.bitrate });
     return;
   }
@@ -64,7 +64,7 @@ function render() {
   const groups = groupCandidates(associateStreams(rankedCandidates(browserItems), pageState.selected, pageState.probe));
   addHelperFormats(groups, pageState.lookup, hashes, preferences);
   for (const g of groups) g.active = g.options.find(o => optionId(o) === choices.get(g.key)) || g.options[0];
-  groups.sort((a, b) => compareCandidates(a.active, b.active));
+  groups.sort((a, b) => compareCandidates(a.active, b.active, preferences.audio));
   const eligible = groups.map(g => g.active).filter(i => i.kind !== "stream" && !i.problem &&
     (!pageState.selected || ["selected", "likely"].includes(i.match)));
   const [best, runner] = eligible;
@@ -91,11 +91,12 @@ function render() {
     const meta = [format, item.height && item.height + "p", formatDuration(item.duration),
       item.size ? (item.estimated ? "≈ " : "") + formatBytes(item.size) : ""].filter(Boolean).join(" · ");
     const host = new URL(item.url.startsWith("blob:") ? item.url.slice(5) : item.url, tab.url).hostname;
-    const button = text("button", recommended ? "" : "quiet",
+    const qualityChosen = group.options.length > 1 && !item.problem;
+    const button = text("button", recommended ? "" : "quiet", qualityChosen ? "Download" :
       item.kind === "stream" || item.kind === "dash" ? "Use yt-dlp" : item.kind === "hls" ? "Open stream" : "Download");
     button.addEventListener("click", async () => {
       button.disabled = true;
-      try { await download(item); } catch (error) { notify(error.message); }
+      try { await download(item, qualityChosen); } catch (error) { notify(error.message); }
       finally { button.disabled = false; }
     });
     if (group.options.length > 1) {
@@ -103,7 +104,7 @@ function render() {
       quality.setAttribute("aria-label", "Quality for " + name.textContent);
       const names = group.options.map(o => [o.height && o.height + "p", o.bitrate && +(o.bitrate / 1000000).toFixed(2) + " Mbps",
         o.kind === "file" ? fileExtension(o)?.toUpperCase() : labels[o.kind], o.kind === "native" && o.ext?.toUpperCase(),
-        o.codec, o.language, o.kind === "native" && o.size && (o.estimated ? "≈ " : "") + formatBytes(o.size),
+        o.codec, o.language, o.size && (o.estimated ? "≈ " : "") + formatBytes(o.size),
         o.track ? "Merge audio" : o.videoOnly ? "Video only" : o.separate && "Separate tracks"].filter(Boolean).join(" · "));
       for (const [index, o] of group.options.entries()) {
         const label = names[index] || "Source";
@@ -114,30 +115,43 @@ function render() {
       quality.onchange = () => {
         choices.set(group.key, quality.value);
         const picked = group.options.find(o => optionId(o) === quality.value);
-        if (picked?.kind === "native" && picked.language && !picked.videoOnly) remember("audio", picked.language);
+        if (picked?.kind === "native" && picked.language && !picked.videoOnly) remember({ audio: picked.language });
         render();
         [...$("results").children].find(c => c.dataset.source === group.key)?.querySelector("select")?.focus();
       };
     }
     if (item.kind === "native") {
       const video = pageState.lookup.video;
-      function trackMenu(label, options, value, key) {
+      function trackMenu(label, options, value, change) {
         const row = text("label", "track-choice", label);
         const select = text("select", "", "", row);
         for (const [id, name] of options) select.add(new Option(name, id));
         select.value = value;
-        select.onchange = () => { remember(key, select.value); render(); };
+        select.onchange = () => { remember(change(select.value)); render(); };
       }
       if (item.videoOnly && video.audio?.length) {
         const languages = [...new Set(video.audio.map(a => a.language).filter(Boolean))];
         if (languages.length) trackMenu("Audio", [["", "Default audio"], ...languages.map(l => [l, l])],
-          languages.includes(preferences.audio) ? preferences.audio : "", "audio");
+          languages.includes(preferences.audio) ? preferences.audio : "", audio => ({ audio }));
+      } else if (item.language) {
+        const muxed = group.options.filter(o => o.kind === "native" && !o.videoOnly && o.language);
+        const languages = [...new Set(muxed.map(o => o.language))];
+        if (languages.length > 1) trackMenu("Audio", languages.map(l => [l, l]), item.language, audio => {
+          const options = muxed.filter(o => o.language === audio);
+          const equivalent = options.find(o => o.height === item.height && o.ext === item.ext) ||
+            options.find(o => o.height === item.height) || options[0];
+          choices.set(group.key, optionId(equivalent));
+          return { audio };
+        });
       }
-      if (video.captions?.length) trackMenu("Captions", [["", "Off"], ...video.captions.map(c =>
-        [c.language, c.language + (c.automatic ? " (automatic)" : "")])],
-        video.captions.some(c => c.language === preferences.caption) ? preferences.caption : "", "caption");
+      if (video.captions?.length) {
+        const value = c => c ? (c.automatic ? "auto:" : "") + c.language : "";
+        trackMenu("Captions", [["", "Off"], ...video.captions.map(c =>
+          [value(c), c.language + (c.automatic ? " (automatic)" : "")])], value(preferredCaption(video, preferences)),
+          id => ({ caption: id.replace(/^auto:/, ""), captionAutomatic: id.startsWith("auto:") }));
+      }
     }
-    const reason = recommended ? recommendationReason(best, runner) :
+    const reason = recommended ? recommendationReason(best, runner, preferences.audio) :
       ({ selected: "Declared by the player you picked", likely: "Likely player match", possible: "Possible player match" })[item.match];
     if (reason) text("p", "reason", reason);
     if (pageState.watch && group.options.some(o => pageState.watch.found.includes(o.url) || pageState.watch.found.includes(o.variantUrl)))
@@ -146,6 +160,8 @@ function render() {
     details.open = expanded.has(card.dataset.source);
     text("summary", "", meta, details);
     text("p", "source", (item.likelyPlayer ? "Likely player stream" : item.source) + (host ? " · " + host : ""), details);
+    if (item.track) text("p", "", "Downloads separate audio and merges it with the video.", details);
+    else if (item.videoOnly) text("p", "", "This format has video only.", details);
     if (!item.duration || !item.size) {
       text("p", "source", [!item.duration && "Duration unavailable", !item.size && "Size unavailable"].filter(Boolean).join(" · "), details);
     }
@@ -165,6 +181,7 @@ async function scan() {
   const indexed = new Map();
   hashes = indexed;
   $("cookie-retry").hidden = true;
+  $("open-embed").hidden = true;
   $("extractor").disabled = false;
   $("setup").hidden = true;
   $("rescan").disabled = true;
@@ -240,8 +257,8 @@ $("play").addEventListener("click", async () => {
   } catch (error) { notify(error.message); }
   finally { $("play").disabled = false; $("rescan").disabled = false; }
 });
-function remember(key, value) {
-  preferences = { ...preferences, [key]: value };
+function remember(changes) {
+  preferences = { ...preferences, ...changes };
   chrome.storage.local.set({ trackPreferences: preferences }).catch(e => notify(e.message));
 }
 
@@ -252,18 +269,30 @@ function showLookup() {
   const host = lookup && cookieSite(tab.url, lookup.url);
   $("cookie-retry").hidden = !(host && lookup.status === "auth_required");
   $("cookie-retry").textContent = "Retry with cookies from " + host;
+  const openEmbed = lookup?.status === "auth_required" && lookup.scope === "embed" && !host;
+  $("open-embed").hidden = !openEmbed;
+  if (openEmbed) $("open-embed").href = lookup.url;
+  else $("open-embed").removeAttribute("href");
   $("setup").hidden = !helperSetupError(lookup?.message || "");
   if (!lookup) return;
   const target = new URL(lookup.url).hostname;
   if (lookup.status === "running") notify("Looking up " + target + " with yt-dlp… You can close this popup.");
-  else if (lookup.status === "done") notify("yt-dlp found " + lookup.video.title + " on " + target +
-    (lookup.scope === "embed" ? " in the picked frame." : " on the source page."));
+  else if (lookup.status === "done") {
+    const context = { embed: "the picked frame", media: "the picked player's source", page: "the source page" }[lookup.scope];
+    notify("yt-dlp found “" + lookup.video.title + "” via " + context + " (" + target + ").");
+  }
   else notify(lookup.message);
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "session" || !tab) return;
   const change = changes["tab:" + tab.id];
+  if (change && (change.oldValue?.page !== change.newValue?.page ||
+      change.oldValue?.selected?.documentId !== change.newValue?.selected?.documentId ||
+      change.oldValue?.selected?.playerId !== change.newValue?.selected?.playerId)) {
+    scan();
+    return;
+  }
   if (!change || (change.oldValue?.lookup?.id === change.newValue?.lookup?.id &&
       change.oldValue?.lookup?.status === change.newValue?.lookup?.status)) return;
   pageState.lookup = change.newValue?.lookup;
@@ -277,7 +306,12 @@ async function inspectSite(authenticated = false) {
   $("cookie-retry").hidden = true;
   try {
     const cookies = authenticated ? await siteCookies(tab.url, lookup.url) : null;
+    const declared = selected ? browserItems.filter(i => i.documentId === selected.documentId &&
+      i.playerId === selected.playerId && ["file", "hls", "dash"].includes(i.kind)) : [];
+    const media = declared.find(i => ["hls", "dash"].includes(i.kind)) || declared[0];
     await mode("inspect", { page: tab.url, playerId: selected?.playerId || "", documentId: selected?.documentId || "",
+      mediaUrl: media?.url, mediaHashes: declared.flatMap(i => [i.url, ...(i.variants || []).map(v => v.url)]).map(u => hashes.get(u)).filter(Boolean),
+      multiplePlayers: selected && browserItems.some(i => i.documentId === selected.documentId && i.playerId && i.playerId !== selected.playerId),
       ...(cookies && { retryId: lookup.id, cookies }) });
   } catch (error) { showLookup(); notify(error.message); }
   finally { $("extractor").disabled = pageState.lookup?.status === "running"; }
@@ -290,7 +324,11 @@ $("check-helper").onclick = async () => {
   report.textContent = "Contacting the local helper…";
   try {
     const result = await chrome.runtime.sendNativeMessage("org.video.downloader", { action: "setup" });
-    if (result?.type !== "setup") throw new Error("Update the VidEO helper by rerunning the registration command below.");
+    if (result?.type !== "setup") {
+      report.textContent = "The registered helper uses an older protocol. Rerun the registration command below.";
+      $("setup").hidden = false;
+      return;
+    }
     const lines = ["Helper connected", result.ytDlp ? "yt-dlp " + result.ytDlp : "Install yt-dlp in the helper's Python environment."];
     lines.push(result.ffmpeg ? "FFmpeg available" : "Install FFmpeg on PATH for merging tracks.");
     lines.push(result.ffprobe ? "ffprobe available" : "Install ffprobe on PATH for media inspection.");

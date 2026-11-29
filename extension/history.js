@@ -1,5 +1,6 @@
 import { formatBytes, sourceLink } from "./catalog.js";
 import { clearStage, lockKey } from "./sessions.js";
+import { nativeProgress } from "./helper-results.js";
 
 const list = document.getElementById("list");
 const status = document.getElementById("status");
@@ -71,7 +72,8 @@ async function refresh() {
         info.textContent = [({ "new": "Paused", ready: "Ready to save", complete: "Complete",
           paused: "Paused", downloading: "Downloading" })[state], item.native ? "yt-dlp" : item.kind.toUpperCase(),
           item.total && (item.next || 0) + "/" + item.total + " parts", formatBytes(item.bytes),
-          item.native && state !== "complete" && item.trackBytes && ("Current track " + formatBytes(item.trackBytes) +
+          state === "downloading" && item.progress?.stage ? nativeProgress(item.progress) :
+            item.native && state !== "complete" && item.trackBytes && ("Current track " + formatBytes(item.trackBytes) +
             (item.trackTotal ? " of " + formatBytes(item.trackTotal) : "")), item.filename].filter(Boolean).join(" · ");
         if (state !== "complete") button(open ? "Open transfer" : state === "paused" ? "Resume transfer" : "Open transfer", () => showTransfer(item.id));
         if (state === "paused" && item.kind === "hls" && !item.native && item.page?.url && item.next < item.total) {

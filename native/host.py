@@ -129,14 +129,14 @@ def format_catalog(info, duration):
                 sources.add(url)
     # Compare against browser media without copying signed CDN URLs into every quality.
     from hashlib import sha256
-    captions = {}
+    captions = []
     for key in ("subtitles", "automatic_captions"):
         for lang, entries in (info.get(key) or {}).items():
             if (entries and lang != "live_chat" and re.fullmatch(r"[\w.-]{1,64}", lang)
-                    and len(captions) < 250 and lang not in captions):
-                captions[lang] = {"language": lang, "automatic": key == "automatic_captions"}
+                    and len(captions) < 500):
+                captions.append({"language": lang, "automatic": key == "automatic_captions"})
     tracks = info.get("requested_formats") or [info]
-    return {"formats": video, "audio": audio, "captions": list(captions.values()),
+    return {"formats": video, "audio": audio, "captions": captions,
             "defaultVideo": tracks[0].get("format_id"),
             "defaultAudio": next((f.get("format_id") for f in tracks if f.get("vcodec") == "none"), None),
             "sourceHashes": [sha256(url.encode()).hexdigest() for url in sorted(sources)]}

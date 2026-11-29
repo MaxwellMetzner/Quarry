@@ -2,9 +2,51 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { associateStreams, formatDuration, groupCandidates, recommendationReason, mediaType, rankedCandidates, responseCandidate, safeName, sourcePage } from "../extension/catalog.js";
 import { cookieSite } from "../extension/site-cookies.js";
+import { addHelperFormats, indexSources, preferredCaption } from "../extension/helper-results.js";
 import { parsePlaylist, sameLayout, writePart } from "../extension/hls.js";
 
 const base = "https://example.test/path/master.m3u8?token=original";
+test("group formats with the same video's browser sources and retain ambiguous players", async () => {
+  const rows = [360, 720].map(h => ({ url: "https://cdn.test/" + h + ".mp4", kind: "file", documentId: "d", height: h }));
+  const hashes = new Map();
+  await indexSources(rows, hashes);
+  const lookup = { status: "done", scope: "page", url: base, video: { videoId: "movie", duration: 9,
+    sourceHashes: [...hashes.values()], formats: [{ formatId: "v1080", height: 1080, videoOnly: true, size: 4000 }],
+    audio: [{ formatId: "en", language: "en", size: 1000 }, { formatId: "es", language: "es", size: 1100 }] } };
+  const groups = groupCandidates(rows);
+  addHelperFormats(groups, lookup, hashes, { audio: "es" });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].options.length, 3);
+  assert.equal(groups[0].options[0].formatId, "v1080+es");
+  assert.equal(groups[0].options[0].size, 5100);
+  for (const distinct of ["playerId", "documentId"]) {
+    const ambiguous = groupCandidates(rows.map((row, i) => ({ ...row, [distinct]: String(i) })));
+    addHelperFormats(ambiguous, lookup, hashes, {});
+    assert.equal(ambiguous.length, 3);
+  }
+});
+
+test("remember caption language and distinguish authored and automatic tracks", () => {
+  const captions = [{ language: "fr", automatic: false }, { language: "fr", automatic: true }];
+  assert.equal(preferredCaption({ captions }, { caption: "fr" }), captions[0]);
+  assert.equal(preferredCaption({ captions }, { caption: "fr", captionAutomatic: true }), captions[1]);
+  assert.equal(preferredCaption({ captions }, { caption: "en" }), undefined);
+});
+
+test("prefer the remembered muxed audio language at the same resolution in a mixed quality menu", () => {
+  const file = { url: "https://cdn.test/film.mp4", height: 720, size: 2000, kind: "file" };
+  const formats = [
+    { formatId: "en", language: "en", height: 720, size: 3000 },
+    { formatId: "es", language: "es", height: 720, size: 1000 },
+    { formatId: "hd", language: "en", height: 1080 },
+  ];
+  const groups = groupCandidates([file]);
+  addHelperFormats(groups, { status: "done", url: base, video: { formats, directUrl: file.url } }, new Map(), { audio: "es" });
+  const options = groups[0].options;
+  assert.deepEqual(options.map(o => o.formatId || o.kind), ["hd", "es", "en", "file"]);
+  assert.equal(recommendationReason(options[1], options[2], "es"), "Preferred audio language");
+});
+
 test("format real media duration, parse structured size, and retain the scanned page route", () => {
   const [row] = rankedCandidates([{ url: "https://cdn.test/movie.mp4", source: "Metadata", isoDuration: "PT1H2M3.25S", contentSize: "2 MiB" }]);
   assert.equal(formatDuration(row.duration), "1:02:03");
