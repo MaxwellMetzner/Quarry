@@ -1,13 +1,10 @@
 import { structuredDuration } from "./catalog.js";
+import { fetchMediaHeaders } from "./media-headers.js";
 import { readManifestText, readPlaylist } from "./hls.js";
 
 async function contentLength(url, signal) {
-  const reply = await fetch(url, { method: "HEAD", credentials: "include", signal });
-  const type = reply.headers.get("Content-Type") || "";
-  if (!reply.ok || /^(?:text\/|application\/(?:json|xml))/i.test(type)) return;
-  const bytes = reply.status === 206 ? reply.headers.get("Content-Range")?.match(/\/(\d+)$/)?.[1] :
-    reply.headers.get("Content-Length");
-  return Number(bytes) > 0 ? Number(bytes) : 0;
+  const info = await fetchMediaHeaders(url, signal);
+  if (info && !/^(?:text\/|application\/(?:json|xml))/i.test(info.contentType)) return info.contentLength;
 }
 
 async function estimatePlaylist(item, plan, signal) {

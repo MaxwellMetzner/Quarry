@@ -1,5 +1,8 @@
 import { lookupPlayer, syncLookup } from "./lookups.js";
-import { responseCandidate, sourcePage } from "./catalog.js";
+import { responseCandidate } from "./catalog.js";
+import { downloadFile, recordDownload } from "./downloads.js";
+import { installInFrames, runInFrames as inject } from "./frames.js";
+import { registerImageActions, setImageMode } from "./images/actions.js";
 import { lockKey } from "./sessions.js";
 import { startPicker } from "./picker.js";
 import { watchFrame } from "./watch.js";
@@ -30,7 +33,7 @@ function update(tabId, action) {
     if (next === undefined) return;
     if (next === null) await chrome.storage.session.remove(key);
     else await chrome.storage.session.set({ [key]: next });
-    const badge = s => s?.watch ? String(s.watch.found.length || "…") : "";
+    const badge = s => s?.watch ? String(s.watch.found.length || "…") : s?.imageMode ? "IMG" : "";
     if (badge(next) !== badge(old)) {
       await chrome.action.setBadgeText({ tabId, text: badge(next) }).catch(() => {});
     }
@@ -46,17 +49,24 @@ function addWatchResult(watch, url) {
   if (!watch || watch.baseline.includes(url) || watch.found.includes(url) || watch.found.length >= 80) return watch;
   return { ...watch, found: [...watch.found, url] };
 }
-function inject(tabId, func, args = [], documentIds) {
-  return chrome.scripting.executeScript({ target: documentIds ? { tabId, documentIds } : { tabId, allFrames: true }, injectImmediately: true, func, args });
-}
 async function installMode(tabId, func, token, documentIds) {
-  const target = documentIds ? { tabId, documentIds } : { tabId, allFrames: true };
-  const frames = await chrome.scripting.executeScript({ target, files: ["frame-players.js"], injectImmediately: true });
-  await inject(tabId, func, [token], frames.map(f => f.documentId));
+  const ids = await installInFrames(tabId, "frame-players.js", documentIds);
+  await inject(tabId, func, [token], ids);
 }
 const endPicker = () => globalThis.vidEoEndPick?.();
 const endWatch = () => globalThis.vidEoStopWatch?.();
 const popupUrl = chrome.runtime.getURL("popup.html");
+
+async function toggleImages(tab) {
+  if (!/^(https?|file):/.test(tab.url)) throw new Error("Open a website or local image page to inspect.");
+  return update(tab.id, async s => {
+    const token = s.imageMode ? null : crypto.randomUUID();
+    if (token && s.picker) await inject(tab.id, endPicker);
+    await setImageMode(tab.id, token);
+    return { ...s, imageMode: token, picker: null, view: "images" };
+  });
+}
+registerImageActions(toggleImages);
 
 async function showPickedPlayer(tabId) {
   const tab = await chrome.tabs.get(tabId);
@@ -88,6 +98,7 @@ chrome.webRequest.onResponseStarted.addListener(details => {
 chrome.webNavigation.onCommitted.addListener(d => {
   if (d.frameId === 0) update(d.tabId, () => ({ page: d.url }));
   else update(d.tabId, async state => {
+    if (state.imageMode) await setImageMode(d.tabId, state.imageMode, [d.documentId]).catch(() => {});
     if (state.watch) await installMode(d.tabId, watchFrame, state.watch.token, [d.documentId]).catch(() => {});
     if (state.picker) await installMode(d.tabId, startPicker, state.picker, [d.documentId]).catch(() => {});
     if (state.selected?.frameId === d.frameId) return { ...state, selected: null, probe: null, lookup: null };
@@ -100,6 +111,7 @@ function routeChanged(d) {
   }
   update(d.tabId, async state => {
     if (state.page === d.url) return;
+    if (state.imageMode) await setImageMode(d.tabId, null).catch(() => {});
     if (state.picker || state.watch) await inject(d.tabId, () => {
       globalThis.vidEoEndPick?.(); globalThis.vidEoStopWatch?.();
     }).catch(() => {});
@@ -112,22 +124,44 @@ chrome.tabs.onRemoved.addListener(id => update(id, () => null));
 
 chrome.runtime.onMessage.addListener((m, sender, respond) => {
   const popup = sender.url?.split("#")[0] === popupUrl;
-  const fromPage = sender.tab?.id >= 0 && sender.documentId && /^https?:/.test(sender.url);
-  if (!(popup && ["pick", "clearPick", "probe", "armWatch", "stopWatch", "inspect", "syncLookup"].includes(m.action)) &&
-      !(fromPage && ["finishPick", "watchedSource"].includes(m.action))) return;
+  const fromPage = sender.tab?.id >= 0 && sender.documentId && /^(https?|file):/.test(sender.url);
+  if (!(popup && ["pick", "clearPick", "probe", "armWatch", "stopWatch", "inspect", "syncLookup", "setView", "toggleImages"].includes(m.action)) &&
+      !(fromPage && ["finishPick", "watchedSource", "imageInspectorClosed"].includes(m.action))) return;
   const tabId = popup ? m.tabId : sender.tab.id;
   (async () => {
-    if (m.action === "inspect") await lookupPlayer(m, update);
+    if (m.action === "toggleImages") await toggleImages(await chrome.tabs.get(tabId));
+    else if (m.action === "setView" && ["images", "videos"].includes(m.view)) {
+      await update(tabId, async s => {
+        if (m.view === "videos" && s.imageMode) {
+          await setImageMode(tabId, null);
+          return { ...s, imageMode: null, view: m.view };
+        }
+        if (m.view === "images" && s.picker) {
+          await inject(tabId, endPicker);
+          return { ...s, picker: null, view: m.view };
+        }
+        return { ...s, view: m.view };
+      });
+    } else if (m.action === "imageInspectorClosed") {
+      await update(tabId, async s => {
+        if (!s.imageMode || s.imageMode !== m.token) return;
+        await setImageMode(tabId, null);
+        return { ...s, imageMode: null };
+      });
+    } else if (m.action === "inspect") await lookupPlayer(m, update);
     else if (m.action === "syncLookup") await syncLookup(tabId, update);
     else if (m.action === "pick" || m.action === "armWatch") {
       const token = crypto.randomUUID(), picking = m.action === "pick";
       await update(tabId, async s => {
-        try { await installMode(tabId, picking ? startPicker : watchFrame, token); }
+        try {
+          if (picking && s.imageMode) await setImageMode(tabId, null);
+          await installMode(tabId, picking ? startPicker : watchFrame, token);
+        }
         catch (error) {
           await inject(tabId, picking ? endPicker : endWatch).catch(() => {});
           throw error;
         }
-        if (picking) return { ...s, picker: token };
+        if (picking) return { ...s, picker: token, imageMode: null, view: "videos" };
         const baseline = [...new Set([...(s.rows || []).map(r => r.url), ...m.baseline])].slice(-500);
         return { ...s, watch: { token, found: [], baseline } };
       });
@@ -136,7 +170,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
         if (s.picker !== m.token) return;
         await inject(tabId, endPicker).catch(() => {});
         const selected = m.playerId ? { playerId: m.playerId, documentId: sender.documentId, frameId: sender.frameId, title: m.title } : s.selected;
-        return { ...s, picker: null, selected, probe: null, lookup: m.playerId ? null : s.lookup };
+        return { ...s, picker: null, selected, view: "videos", probe: null, lookup: m.playerId ? null : s.lookup };
       });
       if (saved && m.playerId) await showPickedPlayer(tabId);
     } else if (m.action === "clearPick") {
@@ -167,10 +201,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.url?.split("#")[0] !== popupUrl || message.action !== "direct") return;
   (async () => {
     if (!/^https?:\/\//.test(message.url)) throw new Error("Invalid media address.");
-    const id = await chrome.downloads.download({ url: message.url, ...(message.filename && { filename: message.filename }),
-      conflictAction: "uniquify" });
-    await chrome.storage.local.set({ ["direct:" + id]: { id, created: Date.now(), title: message.title, kind: "direct",
-      page: sourcePage(message.page?.url, message.page?.title) } });
+    await downloadFile({ url: message.url, ...(message.filename && { filename: message.filename }) },
+      { title: message.title, page: message.page });
     respond({ ok: true });
   })().catch(error => respond({ ok: false, message: error.message }));
   return true;
@@ -181,8 +213,7 @@ chrome.downloads.onCreated.addListener(async item => {
   if (!item.url.startsWith("blob:")) return;
   const pending = (await chrome.storage.session.get(key))[key];
   if (!pending || Date.now() - pending.time >= 60000) return;
-  await chrome.storage.local.set({ ["direct:" + item.id]: { id: item.id, created: Date.parse(item.startTime),
-    title: pending.title || "", kind: "direct", page: pending.page } });
+  await recordDownload(item.id, { title: pending.title || "", page: pending.page }, Date.parse(item.startTime));
   await chrome.storage.session.remove(key);
 });
 chrome.downloads.onErased.addListener(id => chrome.storage.local.remove("direct:" + id));

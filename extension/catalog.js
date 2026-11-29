@@ -1,3 +1,5 @@
+import { responseBytes } from "./media-headers.js";
+
 const extensions = new Set(["mp4", "m4v", "webm", "mov", "ogv", "mkv", "avi", "flv", "mpeg", "mpg", "3gp"]);
 const containers = {
   "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/ogg": "ogv",
@@ -53,8 +55,8 @@ export function formatDuration(seconds) {
 export function sourcePage(raw, title = "") {
   try {
     const url = new URL(raw);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
-    return { url: url.href, title: String(title || url.hostname).slice(0, 200) };
+    if (!["http:", "https:", "file:"].includes(url.protocol) || url.username || url.password) return null;
+    return { url: url.href, title: String(title || url.hostname || "Local file").slice(0, 200) };
   } catch { return null; }
 }
 
@@ -67,7 +69,7 @@ export function sourceLink(job) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.title = page.title + "\n" + page.url;
-  link.textContent = "Open source page · " + new URL(page.url).hostname;
+  link.textContent = "Open source page · " + (new URL(page.url).hostname || "Local file");
   return link;
 }
 
@@ -91,8 +93,8 @@ export function responseCandidate(details) {
   const mime = headers["content-type"] || "";
   const kind = mediaType(details.url, mime);
   if (!kind) return null;
-  const total = details.statusCode === 206 ? (headers["content-range"] || "").match(/\/(\d+)$/)?.[1] : headers["content-length"];
-  return { url: details.url, mime, kind, size: kind === "file" ? Number(total) || 0 : 0, source: "Network" };
+  const size = kind === "file" ? responseBytes(details.statusCode, headers["content-length"], headers["content-range"]) : 0;
+  return { url: details.url, mime, kind, size, source: "Network" };
 }
 
 const evidence = { Player: 5, Metadata: 4, Network: 3, Resource: 2, Link: 1 };

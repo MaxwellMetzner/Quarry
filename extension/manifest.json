@@ -1,15 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "VidEO",
-  "description": "Find videos on the current page, compare sources, and download the best match.",
-  "version": "1.3.0",
+  "name": "FrameHarbor",
+  "description": "Find and download images and videos, choose a source, and convert images on your device.",
+  "version": "2.0.0",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",
-  "permissions": ["scripting", "downloads", "storage", "webRequest", "webNavigation", "nativeMessaging"],
+  "permissions": ["scripting", "downloads", "storage", "webRequest", "webNavigation", "nativeMessaging", "activeTab", "contextMenus", "offscreen"],
   "optional_permissions": ["cookies"],
-  "host_permissions": ["http://*/*", "https://*/*"],
+  "host_permissions": ["http://*/*", "https://*/*", "file:///*"],
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
-  "action": { "default_title": "Find videos with VidEO", "default_popup": "popup.html",
+  "action": { "default_title": "Find images and videos with FrameHarbor", "default_popup": "popup.html",
     "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
+  "commands": { "toggle-inspector": { "suggested_key": { "default": "Alt+Shift+I" },
+    "description": "Toggle the image inspector on this tab" } },
   "background": { "service_worker": "background.js", "type": "module" }
 }

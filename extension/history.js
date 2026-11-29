@@ -4,6 +4,7 @@ import { nativeProgress } from "./helper-results.js";
 
 const list = document.getElementById("list");
 const status = document.getElementById("status");
+const filter = document.getElementById("media-filter");
 let previous, refreshing = false;
 async function showTransfer(id) {
   const url = chrome.runtime.getURL("transfer.html") + "#" + id;
@@ -28,19 +29,21 @@ async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const records = Object.entries(await chrome.storage.local.get(null)).filter(([k, j]) => /^(job|direct):/.test(k) && (j.state !== "new" || j.total))
+    const selected = filter.value;
+    const records = Object.entries(await chrome.storage.local.get(null)).filter(([k, j]) => /^(job|direct):/.test(k) && (j.state !== "new" || j.total)
+      && (selected === "all" || selected === (j.mediaType || "video")))
       .sort((a, b) => b[1].created - a[1].created);
     const locks = new Set((await navigator.locks.query()).held.map(l => l.name));
     const rows = await Promise.all(records.map(async ([key, item]) => {
       const direct = item.kind === "direct" ? (await chrome.downloads.search({ id: item.id }))[0] : null;
       return { key, item, direct, open: locks.has(lockKey(item.id)) };
     }));
-    const signature = JSON.stringify(rows);
+    const signature = JSON.stringify([selected, rows]);
     if (signature === previous) return;
     previous = signature;
     const focus = document.activeElement?.dataset.action;
     list.replaceChildren();
-    if (!rows.length) status.textContent = "Your VidEO downloads will appear here.";
+    if (!rows.length) status.textContent = selected === "all" ? "Your FrameHarbor downloads will appear here." : "No " + selected + " downloads yet.";
     else status.textContent = "";
     for (const { key, item, direct, open } of rows) {
       const card = document.createElement("article"), title = document.createElement("h2");
@@ -59,7 +62,8 @@ async function refresh() {
       };
       if (item.kind === "direct") {
         const state = direct?.paused ? "Paused" : ({ in_progress: "Downloading", complete: "Complete", interrupted: "Interrupted" })[direct?.state];
-        info.textContent = [state || "Removed from Chrome Downloads", "Chrome", formatBytes(direct?.bytesReceived),
+        info.textContent = [state || "Removed from Chrome Downloads", item.mediaType === "image" ? "Image" : "Video",
+          item.format?.toUpperCase(), "Chrome", formatBytes(direct?.bytesReceived),
           direct?.totalBytes > 0 && "of " + formatBytes(direct.totalBytes), direct?.error].filter(Boolean).join(" · ");
         if (direct?.state === "in_progress" && !direct.paused) button("Pause", () => chrome.downloads.pause(item.id));
         if (direct?.canResume) button("Resume", () => chrome.downloads.resume(item.id));
@@ -93,5 +97,6 @@ async function refresh() {
   } catch (error) { status.textContent = error.message; }
   finally { refreshing = false; }
 }
+filter.addEventListener("change", refresh);
 refresh();
 setInterval(refresh, 1000);

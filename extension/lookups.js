@@ -92,7 +92,7 @@ export async function lookupPlayer(m, update) {
     }
     if (video?.type === "video") Object.assign(lookup, { status: "done", video });
     else Object.assign(lookup, { status: video?.type === "auth_required" ? "auth_required" : "error",
-      message: video?.message || "Update the VidEO helper to look up this video." });
+      message: video?.message || "Update the FrameHarbor helper to look up this video." });
   } catch (error) {
     Object.assign(lookup, { status: "error", message: error.message });
   } finally {

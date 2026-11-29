@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 
@@ -114,6 +115,10 @@ try {
   generate(["-i", fixture, "-c", "copy", "-hls_time", "1", "-hls_list_size", "0", "-hls_segment_type", "fmp4",
     "-hls_flags", "single_file", "-hls_segment_filename", "combined.mp4", "fragment.m3u8"]);
   const film = await readFile(fixture);
+  generate(["-i", fixture, "-frames:v", "1", "photo.png"]);
+  generate(["-i", fixture, "-t", "1", "-vf", "fps=3,scale=48:27", "animated.gif"]);
+  const photo = await readFile(path.join(temp, "photo.png"));
+  const animated = await readFile(path.join(temp, "animated.gif"));
   const high = await readFile(path.join(temp, "high.m3u8"), "utf8");
   const fragmented = await readFile(path.join(temp, "combined.mp4"));
   const fragmentList = await readFile(path.join(temp, "fragment.m3u8"), "utf8");
@@ -126,7 +131,16 @@ try {
     const token = url.searchParams.get("token") || "original";
     requests.push(name);
     let body, mime = "video/mp4";
-    if (name === "/") {
+    if (name === "/mixed") {
+      mime = "text/html";
+      body = '<title>Mixed media</title><img src="/animated.gif" width="96" alt="Animation">' +
+        '<video width="160" src="/film.mp4" poster="/photo.png" title="Film"></video>' +
+        '<iframe src="' + origin.replace("127.0.0.1", "localhost") + '/gallery"></iframe>';
+    } else if (name === "/gallery") {
+      mime = "text/html"; body = '<img width="120" src="/photo.png" alt="Framed photo">';
+    } else if (name === "/photo.png") { mime = "image/png"; body = photo; }
+    else if (name === "/animated.gif") { mime = "image/gif"; body = animated; }
+    else if (name === "/") {
       mime = "text/html";
       body = '<title>Fixture film</title><video src="/film.mp4" aria-label="Feature film" controls></video>' +
         '<video id="local" aria-label="Blob copy" controls></video><video id="mse" aria-label="Streaming player"></video>' +
@@ -479,6 +493,98 @@ try {
   assert.ok(!JSON.stringify(record).includes("transfer-test-only"));
   assert.equal(record.state, "complete"); assert.equal(record.page.url, mediaPage.url());
   console.log("Passed toolbar format selection, transfer handoff and native history state with a test transport");
+  const mixed = await context.newPage();
+  await mixed.goto(origin + "/mixed");
+  const cdp = await context.newCDPSession(mixed);
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: temp });
+  const mixedId = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, mixed.url());
+  const results = await context.newPage();
+  await results.goto(base + "/popup.html#tab=" + mixedId);
+  await results.locator("#images-view").click();
+  const row = name => results.locator("#image-results article").filter({ hasText: name });
+  await row("Framed photo").waitFor();
+  assert.equal(await results.locator("#image-results article").count(), 3);
+  assert.match(await row("Framed photo").innerText(), /320 × 180/);
+  await results.reload();
+  await row("Animation").getByRole("button").click();
+  const savedImage = async (format, title) => worker.evaluate(async ({ format, title }) => {
+    const entry = Object.values(await chrome.storage.local.get(null)).find(j => j.mediaType === "image" &&
+      j.format === format && j.title === title);
+    if (!entry) return;
+    const [d] = await chrome.downloads.search({ id: entry.id });
+    if (d?.state === "complete") return { filename: d.filename, page: entry.page };
+  }, { format, title });
+  const gif = await poll(() => savedImage("gif", "Animation"), "original animated image");
+  assert.deepEqual(await readFile(gif.filename), animated);
+  await results.locator("#image-format").selectOption("webp");
+  await row("Framed photo").getByRole("button").click();
+  const webp = await poll(() => savedImage("webp", "Framed photo"), "converted frame image");
+  assert.equal(webp.page.url, mixed.url());
+  const webpFile = await readFile(webp.filename);
+  assert.equal(webpFile.toString("ascii", 8, 12), "WEBP");
+  await historyView.locator("#media-filter").selectOption("image");
+  await historyView.getByRole("heading", { name: "Framed photo" }).waitFor();
+  assert.equal(await historyView.locator("article").count(), 2);
+  await historyView.locator("#media-filter").selectOption("video");
+  await entry.waitFor();
+  assert.equal(await historyView.getByRole("heading", { name: "Framed photo" }).count(), 0);
+  await results.locator("#image-format").selectOption("jpg");
+  await worker.evaluate(() => chrome.offscreen.closeDocument());
+  await results.locator("#image-results article").evaluateAll(cards => {
+    for (const card of cards.filter(c => ["Framed photo", "Animation"].includes(c.querySelector("h2").textContent))) {
+      card.querySelector("button").click();
+    }
+  });
+  for (const title of ["Framed photo", "Animation"]) {
+    const jpeg = await poll(() => savedImage("jpg", title), "concurrent JPG conversion");
+    assert.equal((await readFile(jpeg.filename)).readUInt16BE(0), 0xffd8);
+  }
+  assert.equal(await worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length), 1);
+  await poll(() => worker.evaluate(async () => !Object.keys(await chrome.storage.session.get(null)).some(k => k.startsWith("converted:"))), "released conversion buffers");
+  await results.locator("#image-pick").click();
+  await mixed.frameLocator("iframe").locator("body > img").click();
+  await mixed.frameLocator("iframe").locator('[data-part="panel"]:visible').waitFor();
+  await mixed.keyboard.press("Escape");
+  await poll(() => worker.evaluate(async id => !(await chrome.storage.session.get("tab:" + id))["tab:" + id]?.imageMode, mixedId), "closing all image inspectors");
+  const opened = await toolbar(mixed, worker);
+  await poll(() => opened("!document.getElementById('image-panel').hidden"), "tab remembers Images");
+  await opened("document.getElementById('videos-view').click();true");
+  await poll(() => opened("document.getElementById('results').innerText.includes('Film')"), "video on the mixed page");
+  await opened("document.getElementById('watch').click();true");
+  const mixedState = () => worker.evaluate(async id => (await chrome.storage.session.get("tab:" + id))["tab:" + id], mixedId);
+  await poll(async () => (await mixedState())?.watch, "mixed media watch");
+  const watchToken = (await mixedState()).watch.token;
+  const inspectPopup = await toolbar(mixed, worker);
+  await inspectPopup("document.getElementById('images-view').click();true");
+  await poll(() => inspectPopup("!document.getElementById('image-pick').disabled && !document.getElementById('image-panel').hidden"), "image tools");
+  await inspectPopup("document.getElementById('image-pick').click();true");
+  await poll(async () => (await mixedState()).imageMode, "image inspector with video watch");
+  await mixed.frameLocator("iframe").locator("body > img").click();
+  await mixed.keyboard.press("Escape");
+  await poll(async () => !(await mixedState()).imageMode, "escape keeps the video watch");
+  assert.equal((await mixedState()).watch.token, watchToken);
+  assert.equal(await worker.evaluate(id => chrome.action.getBadgeText({ tabId: id }), mixedId), String((await mixedState()).watch.found.length || "…"));
+  console.log("Passed mixed-media views, original animated bytes, embedded image picking, WebP conversion and shared history");
+  const local = await context.newPage();
+  const localHtml = path.join(temp, "gallery.html");
+  await writeFile(localHtml, '<title>Local gallery</title><img src="photo.png" alt="Local photo">');
+  await local.goto(pathToFileURL(localHtml).href);
+  const fileAllowed = await worker.evaluate(() => chrome.extension.isAllowedFileSchemeAccess());
+  const localId = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id);
+  const localResults = await context.newPage();
+  await localResults.goto(base + "/popup.html#tab=" + localId);
+  if (fileAllowed) {
+    await localResults.getByRole("heading", { name: "Local photo" }).waitFor();
+    await localResults.locator("#image-results button").click();
+    const saved = await poll(() => savedImage("png", "Local photo"), "local original image");
+    assert.deepEqual(await readFile(saved.filename), photo);
+    assert.equal(saved.page.url, local.url());
+    console.log("Passed local gallery scan, source-page tracking and byte-identical PNG save");
+  } else {
+    await localResults.locator("#images-view").click();
+    await localResults.waitForFunction(() => /local file|file URLs/.test(document.getElementById("image-status").textContent));
+    console.log("Passed local-file access-off guidance");
+  }
 } finally {
   await context?.close();
   server?.closeAllConnections(); server?.close();

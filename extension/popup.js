@@ -5,10 +5,12 @@ import { enrichCandidates } from "./metadata.js";
 import { cookieSite, siteCookies } from "./site-cookies.js";
 import { scanTab } from "./scan.js";
 import { requestPlayback } from "./playback.js";
+import { bindImageControls, resetImageScan, scanImages, showImageMode } from "./images/popup.js";
 
 const $ = id => document.getElementById(id);
 const sourceTabId = Number(location.hash.match(/^#tab=(\d+)$/)?.[1]);
 let tab, scanning, pageState = {}, browserItems = [], hashes = new Map(), preferences = {};
+let view = "videos";
 const choices = new Map();
 const optionId = item => JSON.stringify([item.kind, item.url, item.variantUrl, item.audioUrls, item.bitrate, item.videoFormatId]);
 const labels = { hls: "HLS", dash: "DASH", blob: "Blob", stream: "Player", file: "Video file", native: "yt-dlp" };
@@ -287,6 +289,13 @@ function showLookup() {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "session" || !tab) return;
   const change = changes["tab:" + tab.id];
+  if (view === "images") {
+    if (change) showImageMode(change.newValue?.imageMode);
+    if (change && change.oldValue?.page !== change.newValue?.page) {
+      chrome.tabs.get(tab.id).then(current => { tab = current; if (view === "images") scanImages(tab); }).catch(() => {});
+    }
+    return;
+  }
   if (change && (change.oldValue?.page !== change.newValue?.page ||
       change.oldValue?.selected?.documentId !== change.newValue?.selected?.documentId ||
       change.oldValue?.selected?.playerId !== change.newValue?.selected?.playerId)) {
@@ -347,4 +356,31 @@ if (Number.isInteger(sourceTabId)) {
     if (id === sourceTabId && (change.url || change.status === "loading")) window.close();
   });
 }
-scan();
+async function showView(next, persist = true) {
+  view = next;
+  const images = next === "images";
+  $("images-view").setAttribute("aria-pressed", String(images));
+  $("videos-view").setAttribute("aria-pressed", String(!images));
+  $("video-panel").hidden = $("video-footer").hidden = images;
+  $("image-panel").hidden = !images;
+  if (persist && tab) mode("setView", { view: next }).catch(e => notify(e.message));
+  if (images) {
+    scanning?.abort();
+    return scanImages(tab);
+  }
+  resetImageScan();
+  return scan();
+}
+bindImageControls(() => tab);
+$("videos-view").onclick = () => showView("videos");
+$("images-view").onclick = () => showView("images");
+async function openPopup() {
+  tab = Number.isInteger(sourceTabId) ? await chrome.tabs.get(sourceTabId) :
+    (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  const key = "tab:" + tab?.id;
+  const state = (await chrome.storage.session.get(key))[key];
+  $("site").textContent = tab?.url ? new URL(tab.url).hostname || (tab.url.startsWith("file:") ? "Local file" : "") : "";
+  showImageMode(state?.imageMode);
+  await showView(state?.view || (tab?.url?.startsWith("file:") ? "images" : "videos"), false);
+}
+openPopup().catch(error => notify(error.message));

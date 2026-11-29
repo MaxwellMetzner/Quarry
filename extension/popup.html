@@ -2,11 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>VidEO · Page scan</title><link rel="stylesheet" href="ui.css">
+  <title>FrameHarbor · Page scan</title><link rel="stylesheet" href="ui.css">
 </head>
 <body class="popup">
-  <header><span class="brand"><i aria-hidden="true"></i>VidEO</span><span id="site"></span></header>
+  <header><span class="brand"><i aria-hidden="true"></i>FrameHarbor</span><span id="site"></span></header>
+  <nav class="media-views" aria-label="Media type">
+    <button id="videos-view" aria-pressed="true" aria-controls="video-panel">Videos</button>
+    <button id="images-view" aria-pressed="false" aria-controls="image-panel">Images</button>
+  </nav>
   <main>
+    <section id="video-panel" aria-label="Videos">
     <div class="heading"><h1>Page videos</h1><button id="rescan" class="quiet">Scan again</button></div>
     <div class="scan-actions" id="tools" hidden>
       <button id="pick" class="quiet">Pick a video</button>
@@ -22,10 +27,19 @@
       <button id="check-helper" class="quiet">Test yt-dlp setup</button>
       <p id="helper-report" role="status"></p>
     </details>
-    <div id="setup" hidden><p>Run these commands in the VidEO project folder.</p>
+    <div id="setup" hidden><p>Run these commands in the FrameHarbor project folder.</p>
       <code>python -m pip install -U yt-dlp</code><code id="install"></code></div>
+    </section>
+    <section id="image-panel" aria-label="Images" hidden>
+      <div class="heading"><h1>Page images</h1><button id="image-rescan" class="quiet">Scan again</button></div>
+      <div class="image-tools"><button id="image-pick" class="quiet">Inspect on page</button>
+        <label>Save as <select id="image-format"><option value="original">Original</option></select></label></div>
+      <p id="image-status" role="status"></p>
+      <div id="image-results"></div>
+      <p id="image-notice" role="status" hidden></p>
+    </section>
   </main>
-  <footer class="controls"><button class="text-button" id="extractor" hidden>Find with yt-dlp</button>
+  <footer class="controls"><span id="video-footer"><button class="text-button" id="extractor" hidden>Find with yt-dlp</button></span>
     <a href="history.html" target="_blank">Downloads</a></footer>
   <script type="module" src="popup.js"></script>
 </body>

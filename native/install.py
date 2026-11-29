@@ -1,4 +1,4 @@
-"""Register the VidEO native host for this user and this unpacked extension ID."""
+"""Register the FrameHarbor native host for this user and this unpacked extension ID."""
 
 import argparse
 import importlib.util
@@ -46,7 +46,7 @@ def main():
         launcher.chmod(0o700)
     manifest = manifests / (name + ".json")
     manifest.write_text(json.dumps({
-        "name": name, "description": "VidEO local yt-dlp downloader",
+        "name": name, "description": "FrameHarbor local yt-dlp downloader",
         "path": str(launcher), "type": "stdio",
         "allowed_origins": ["chrome-extension://" + args.extension_id + "/"],
     }, indent=2), encoding="utf-8")
@@ -55,7 +55,7 @@ def main():
         key = r"Software\Google\Chrome\NativeMessagingHosts" + "\\" + name
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as handle:
             winreg.SetValueEx(handle, "", 0, winreg.REG_SZ, str(manifest))
-    print("Registered VidEO for Chrome extension", args.extension_id)
+    print("Registered FrameHarbor for Chrome extension", args.extension_id)
     print("Native host manifest:", manifest)
 
 

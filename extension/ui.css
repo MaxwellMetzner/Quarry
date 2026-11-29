@@ -32,8 +32,7 @@ body { margin: 0; }
 header, .heading, .row-top, .controls { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 header { padding:16px 20px; border-bottom:1px solid var(--border); }
 .brand { display:inline-flex; align-items:center; gap:9px; font-size:19px; font-weight:750; letter-spacing:-1px; }
-.brand i { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:7px; background:#1a4236; }
-.brand i::after { content:""; border:6px solid transparent; border-left:9px solid var(--highlight); transform:translateX(4px); }
+.brand i { width:24px; height:24px; background: center / contain no-repeat url("icons/48.png"); }
 #site, .eyebrow, .details, #status, .source, .hint { color: var(--muted); }
 #site, .source { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 main { padding:20px; }
@@ -81,3 +80,15 @@ progress { width:100%; accent-color:var(--strong); }
 #check-helper { margin: 6px 0; }
 .track-choice { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .track-choice select { max-width: 75%; }
+.media-views { display:flex; gap:4px; padding:8px 16px 0; }
+.media-views button { background:transparent; color:var(--muted); }
+.media-views button[aria-pressed="true"] { color:var(--strong); background:var(--tint); border-color:var(--border); }
+.image-tools { display:flex; align-items:center; justify-content:space-between; margin:10px 0; }
+.image-tools label, #image-status, #image-notice { font-size:13px; color:var(--muted); }
+#image-status, #image-notice { margin:8px 0; }
+#image-results { display:grid; gap:3px; }
+#image-results article { grid-template-columns:48px minmax(0,1fr) auto; align-items:center; gap:8px; }
+#image-results article > button { grid-column:auto; grid-row:auto; }
+#image-results img { width:48px; height:40px; object-fit:contain; background:var(--paper); border-radius:3px; }
+#image-results h2 { font-size:13px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+#image-results article > div { min-width:0; }
