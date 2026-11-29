@@ -75,3 +75,9 @@ progress { width:100%; accent-color:var(--strong); }
 #refresh p { margin:8px 0; }
 #refresh input { font:inherit; padding:6px; width:100%; }
 [hidden] { display:none !important; }
+
+#helper-settings { margin-top: 10px; font-size: 12px; }
+#helper-settings summary { cursor: pointer; }
+#check-helper { margin: 6px 0; }
+.track-choice { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.track-choice select { max-width: 75%; }

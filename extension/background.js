@@ -1,3 +1,4 @@
+import { lookupPlayer, syncLookup } from "./lookups.js";
 import { responseCandidate, sourcePage } from "./catalog.js";
 import { lockKey } from "./sessions.js";
 import { startPicker } from "./picker.js";
@@ -89,11 +90,14 @@ chrome.webNavigation.onCommitted.addListener(d => {
   else update(d.tabId, async state => {
     if (state.watch) await installMode(d.tabId, watchFrame, state.watch.token, [d.documentId]).catch(() => {});
     if (state.picker) await installMode(d.tabId, startPicker, state.picker, [d.documentId]).catch(() => {});
-    if (state.selected?.frameId === d.frameId) return { ...state, selected: null, probe: null };
+    if (state.selected?.frameId === d.frameId) return { ...state, selected: null, probe: null, lookup: null };
   });
 });
 function routeChanged(d) {
-  if (d.frameId !== 0) return;
+  if (d.frameId !== 0) {
+    update(d.tabId, s => s.selected?.frameId === d.frameId ? { ...s, selected: null, probe: null, lookup: null } : undefined);
+    return;
+  }
   update(d.tabId, async state => {
     if (state.page === d.url) return;
     if (state.picker || state.watch) await inject(d.tabId, () => {
@@ -109,11 +113,13 @@ chrome.tabs.onRemoved.addListener(id => update(id, () => null));
 chrome.runtime.onMessage.addListener((m, sender, respond) => {
   const popup = sender.url?.split("#")[0] === popupUrl;
   const fromPage = sender.tab?.id >= 0 && sender.documentId && /^https?:/.test(sender.url);
-  if (!(popup && ["pick", "clearPick", "probe", "armWatch", "stopWatch"].includes(m.action)) &&
+  if (!(popup && ["pick", "clearPick", "probe", "armWatch", "stopWatch", "inspect", "syncLookup"].includes(m.action)) &&
       !(fromPage && ["finishPick", "watchedSource"].includes(m.action))) return;
   const tabId = popup ? m.tabId : sender.tab.id;
   (async () => {
-    if (m.action === "pick" || m.action === "armWatch") {
+    if (m.action === "inspect") await lookupPlayer(m, update);
+    else if (m.action === "syncLookup") await syncLookup(tabId, update);
+    else if (m.action === "pick" || m.action === "armWatch") {
       const token = crypto.randomUUID(), picking = m.action === "pick";
       await update(tabId, async s => {
         try { await installMode(tabId, picking ? startPicker : watchFrame, token); }
@@ -130,13 +136,13 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
         if (s.picker !== m.token) return;
         await inject(tabId, endPicker).catch(() => {});
         const selected = m.playerId ? { playerId: m.playerId, documentId: sender.documentId, frameId: sender.frameId, title: m.title } : s.selected;
-        return { ...s, picker: null, selected, probe: null };
+        return { ...s, picker: null, selected, probe: null, lookup: m.playerId ? null : s.lookup };
       });
       if (saved && m.playerId) await showPickedPlayer(tabId);
     } else if (m.action === "clearPick") {
       await update(tabId, async s => {
         await inject(tabId, endPicker).catch(() => {});
-        return { ...s, selected: null, picker: null, probe: null };
+        return { ...s, selected: null, picker: null, probe: null, lookup: null };
       });
     } else if (m.action === "probe") {
       await update(tabId, s => s.selected ? { ...s, probe: { ...s.selected, start: Date.now(), end: Date.now() + 15000 } } : undefined);
