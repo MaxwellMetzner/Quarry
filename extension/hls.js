@@ -55,7 +55,7 @@ export function parsePlaylist(text, base) {
     throw new Error("This playlist needs a media-aware merge. Use the site extractor.");
   }
   const parts = [];
-  let rangeText, previous, map, duration = 0, expectingSegment = false;
+  let rangeText, previous, map, duration = 0, segmentDuration = null, sequence = 0;
   for (const line of lines.slice(1)) {
     if (line.startsWith("#EXT-X-MAP:")) {
       const a = attributes(line);
@@ -64,24 +64,50 @@ export function parsePlaylist(text, base) {
       if (map && JSON.stringify(next) !== JSON.stringify(map)) throw new Error("The initialization data changes. Use the site extractor.");
       if (!map) parts.push(next);
       map = next;
-    } else if (line.startsWith("#EXT-X-BYTERANGE:")) rangeText = line.slice(17);
+    } else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) sequence = Number(line.split(":")[1]);
+    else if (line.startsWith("#EXT-X-BYTERANGE:")) rangeText = line.slice(17);
     else if (line.startsWith("#EXTINF:")) {
-      duration += parseFloat(line.slice(8)) || 0;
-      expectingSegment = true;
+      segmentDuration = parseFloat(line.slice(8));
+      if (!Number.isFinite(segmentDuration) || segmentDuration <= 0) throw new Error("Invalid segment duration.");
+      duration += segmentDuration;
     } else if (!line.startsWith("#")) {
-      if (!expectingSegment) throw new Error("A media segment is missing its duration tag.");
+      if (segmentDuration === null) throw new Error("A media segment is missing its duration tag.");
       const url = resource(line, base);
-      previous = { url, range: byteRange(rangeText, url, previous) };
+      previous = { url, range: byteRange(rangeText, url, previous), duration: segmentDuration };
       parts.push(previous);
-      expectingSegment = false;
+      segmentDuration = null;
       rangeText = undefined;
     }
   }
-  if (!previous || expectingSegment) throw new Error("The playlist is incomplete.");
-  return { parts, duration, ext: map ? "mp4" : "ts" };
+  if (!previous || segmentDuration !== null) throw new Error("The playlist is incomplete.");
+  return { parts, duration, mediaUrl: base, sequence, ext: map ? "mp4" : "ts" };
 }
 
-export async function readPlaylist(url, signal) {
+// Ignore recognized signing parameters only for identity comparisons. Fetch the original URLs verbatim.
+export function mediaIdentity(raw) {
+  const url = new URL(raw);
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(?:token|access_token|auth_token|sig|signature|exp|expires|policy|key-pair-id|hdnts|hdnea|x-amz-(?:algorithm|credential|date|expires|signedheaders|signature|security-token)|x-goog-(?:algorithm|credential|date|expires|signedheaders|signature))$/i.test(key)) {
+      url.searchParams.delete(key);
+    }
+  }
+  url.hash = "";
+  url.searchParams.sort();
+  return url.href;
+}
+
+export function sameLayout(old, fresh) {
+  return old.ext === fresh.ext && old.duration === fresh.duration && old.parts.length === fresh.parts?.length &&
+    (old.sequence === undefined || old.sequence === fresh.sequence) &&
+    old.parts.every((part, i) => {
+      const next = fresh.parts[i];
+      return mediaIdentity(part.url) === mediaIdentity(next.url) &&
+        part.range?.start === next.range?.start && part.range?.end === next.range?.end &&
+        (part.duration === undefined || part.duration === next.duration);
+    });
+}
+
+export async function readManifestText(url, signal) {
   const response = await fetch(url, { credentials: "include", signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
   if (!response.ok) throw new Error("Playlist request returned HTTP " + response.status + ". Replay the video and scan again.");
   const reader = response.body.getReader();
@@ -96,7 +122,12 @@ export async function readPlaylist(url, signal) {
       text += decoder.decode(value, { stream: true });
     }
   } finally { await reader.cancel(); }
-  return parsePlaylist(text + decoder.decode(), response.url);
+  return { text: text + decoder.decode(), url: response.url };
+}
+
+export async function readPlaylist(url, signal) {
+  const manifest = await readManifestText(url, signal);
+  return parsePlaylist(manifest.text, manifest.url);
 }
 
 export async function writePart(part, ext, index, writable, signal) {

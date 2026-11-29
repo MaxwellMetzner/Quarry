@@ -8,6 +8,10 @@
   <p id="status" role="status"></p><progress id="progress" hidden></progress>
   <div class="controls"><button id="start" hidden>Download</button>
     <button id="pause" class="quiet" hidden>Pause</button><button id="native" class="quiet" hidden>Use yt-dlp</button></div>
+  <details id="refresh" hidden><summary>Refresh an expired playlist link</summary>
+    <p>Play the video again and scan it. Expand its HLS row, copy the playlist URL, and paste it here.</p>
+    <form id="refresh-form"><label>Fresh playlist URL <input id="playlist-url" type="url" required autocomplete="off"></label>
+      <button id="verify" class="quiet">Check and update link</button></form></details>
   <div id="setup" hidden><p>From the project folder, install the local helper with Python 3.11 or newer.</p>
     <code>python -m pip install -U yt-dlp</code><code id="install"></code>
     <p>Install FFmpeg for separate audio and video tracks. Then try the download again.</p></div>

@@ -35,16 +35,55 @@ def send(stream, **message):
     stream.flush()
 
 
+def source_url(request):
+    url = request["url"]
+    parsed = urlsplit(url)
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username
+            or parsed.password or len(url) > 8192):
+        raise ValueError("Choose an HTTP or HTTPS video address.")
+    return url
+
+
+def inspect_video(request):
+    from yt_dlp import YoutubeDL
+
+    with YoutubeDL({"quiet": True, "noplaylist": True, "playlistend": 1, "socket_timeout": 15}) as downloader:
+        info = downloader.extract_info(source_url(request), download=False)
+    while info and info.get("entries") is not None:
+        info = next((entry for entry in info["entries"] if entry), None)
+    if not info or info.get("is_live") or info.get("has_drm") or info.get("vcodec") == "none":
+        raise ValueError("yt-dlp found no downloadable, completed video.")
+    tracks = info.get("requested_formats") or [info]
+    duration = info.get("duration")
+    if not duration:
+        for track in tracks:
+            fragments = track.get("fragments")
+            if not isinstance(fragments, list) or not fragments:
+                continue
+            if track.get("protocol") == "http_dash_segments" and fragments[0].get("duration") is None:
+                fragments = fragments[1:]  # DASH initialization segment
+            if fragments and all(f.get("duration") for f in fragments):
+                duration = sum(f["duration"] for f in fragments)
+                break
+    sizes = [track.get("filesize") or track.get("filesize_approx")
+             or (duration or 0) * (track.get("tbr") or 0) * 1000 / 8 for track in tracks]
+    selected = info.get("format_id") or ""
+    return {
+        "type": "video", "title": str(info.get("title") or "Video")[:200], "videoId": info["id"],
+        "formatId": selected if re.fullmatch(r"[\w.:-]+(?:\+[\w.:-]+)*", selected) else "",
+        "duration": duration, "height": info.get("height"), "ext": info.get("ext"),
+        "size": sum(sizes) if all(sizes) else 0,
+        "estimated": len(tracks) > 1 or not info.get("filesize"),
+        "directUrl": info.get("url") if len(tracks) == 1 and info.get("protocol") in ("http", "https") else None,
+    }
+
+
 def download(request, directory, paused, report):
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadCancelled
 
     job_id = str(UUID(request["id"]))
-    url = request["url"]
-    parsed = urlsplit(url)
-    if (request.get("action") != "download" or parsed.scheme not in ("http", "https")
-            or not parsed.hostname or parsed.username or parsed.password or len(url) > 8192):
-        raise ValueError("Choose an HTTP or HTTPS video address.")
+    url = source_url(request)
 
     last_update = 0
     saved = []
@@ -56,14 +95,17 @@ def download(request, directory, paused, report):
         now = time.monotonic()
         if now - last_update > 0.6:
             last_update = now
-            size = event.get("downloaded_bytes", 0) / (1024 ** 2)
-            report(type="progress", message=f"Downloaded {size:.1f} MB of the current track.")
+            count = event.get("downloaded_bytes") or 0
+            report(type="progress", message=f"Downloaded {count / 1024 ** 2:.1f} MB of the current track.",
+                   bytes=count, total=event.get("total_bytes") or event.get("total_bytes_estimate"))
 
     def filter_video(info, *, incomplete):
         if paused.is_set():
             raise DownloadCancelled("Paused")
         if info.get("is_live"):
             return "A completed video is required."
+        if request.get("videoId") and not incomplete and info.get("id") != request["videoId"]:
+            raise ValueError("The page now points to a different video. Scan it again.")
         return None
 
     directory.mkdir(parents=True, exist_ok=True)
@@ -75,6 +117,10 @@ def download(request, directory, paused, report):
         "windowsfilenames": True, "socket_timeout": 20, "match_filter": filter_video,
         "progress_hooks": [progress], "post_hooks": [saved.append],
     }
+    if request.get("formatId"):
+        if not re.fullmatch(r"[\w.:-]+(?:\+[\w.:-]+)*", request["formatId"]):
+            raise ValueError("Invalid video format.")
+        options["format"] = request["formatId"]
     report(type="progress", message="Finding video and audio formats…")
     try:
         with YoutubeDL(options) as downloader:
@@ -114,9 +160,14 @@ def main():
         request = read_message(reader)
         if request is None:
             return
-        threading.Thread(target=listen, daemon=True).start()
         with contextlib.redirect_stdout(sys.stderr):
-            download(request, Path.home() / "Downloads" / "VidEO", paused, report)
+            if request.get("action") == "inspect":
+                report(**inspect_video(request))
+            elif request.get("action") == "download":
+                threading.Thread(target=listen, daemon=True).start()
+                download(request, Path.home() / "Downloads" / "VidEO", paused, report)
+            else:
+                raise ValueError("Unrecognized VidEO request.")
     except Exception as error:
         message = re.sub(r"\x1b\[[0-9;]*m", "", str(error))[:1000]
         report(type="error", message=message)

@@ -85,32 +85,46 @@ try {
   const fragmented = await readFile(path.join(temp, "combined.mp4"));
   const fragmentList = await readFile(path.join(temp, "fragment.m3u8"), "utf8");
   const segments = await Promise.all([...high.matchAll(/^part\d+\.ts/gm)].map(m => readFile(path.join(temp, m[0]))));
-  const master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180\nhigh.m3u8\n";
+  const master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180\nhigh.m3u8";
+  let expired = false;
   const large = Buffer.concat([film, Buffer.alloc(6 * 1024 * 1024)]);
   server = createServer(async (req, res) => {
     const url = new URL(req.url, origin), name = url.pathname;
+    const token = url.searchParams.get("token") || "original";
     requests.push(name);
     let body, mime = "video/mp4";
     if (name === "/") {
       mime = "text/html";
       body = '<title>Fixture film</title><video src="/film.mp4" aria-label="Feature film" controls></video>' +
         '<video id="local" aria-label="Blob copy" controls></video><video id="mse" aria-label="Streaming player"></video>' +
-        '<a href="/large.mp4">Large file</a><a href="/master.m3u8">HLS film</a><a href="/fragment.m3u8">Fragmented film</a><script>' +
+        '<a href="/large.mp4">Large file</a><a href="/master.m3u8">HLS film</a><a href="/fragment.m3u8">Fragmented film</a>' +
+        '<a href="/film.mpd">DASH film</a><button aria-label="Play video" id="deferred">Play video</button><script>' +
+        'deferred.onclick=()=>{const v=document.createElement("video");v.title="Deferred film";v.src="/late.mp4";document.body.append(v);deferred.remove()};' +
         'fetch("/film.mp4").then(r=>r.blob()).then(b=>local.src=URL.createObjectURL(b));' +
         'mse.src=URL.createObjectURL(new MediaSource());fetch("/opaque?sig=a%2Fb");</script>';
     } else if (name === "/master.m3u8" || name === "/high.m3u8" || name === "/fragment.m3u8") {
-      mime = "application/vnd.apple.mpegurl"; body = name === "/fragment.m3u8" ? fragmentList : name === "/master.m3u8" ? master : high;
+      mime = "application/vnd.apple.mpegurl";
+      body = name === "/fragment.m3u8" ? fragmentList : name === "/master.m3u8" ? master + "?token=" + token :
+        high.replace(/part\d+\.ts/g, part => part + "?token=" + token);
+    } else if (name === "/film.mpd") {
+      mime = "application/dash+xml";
+      body = '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT8S"><Period>' +
+        '<AdaptationSet mimeType="video/mp4"><Representation height="720" bandwidth="1000000"/></AdaptationSet>' +
+        '<AdaptationSet mimeType="audio/mp4"><Representation bandwidth="128000"/></AdaptationSet></Period></MPD>';
     } else if (/^\/part\d\.ts$/.test(name)) {
-      mime = "video/mp2t"; body = segments[Number(name[5])]; await delay(350);
+      if (expired && token === "original") { res.writeHead(403).end(); return; }
+      mime = "video/mp2t"; body = Buffer.from(segments[Number(name[5])]); await delay(350);
+      if (token === "different-content") body[8] ^= 255;
     } else if (name === "/large.mp4") body = large;
     else if (name === "/combined.mp4") body = fragmented;
-    else if (["/film.mp4", "/opaque"].includes(name)) body = film;
+    else if (["/film.mp4", "/late.mp4", "/opaque"].includes(name)) body = film;
     else { res.writeHead(404).end(); return; }
     body = Buffer.from(body);
     const range = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
     const start = Number(range?.[1]) || 0, end = range?.[2] ? Number(range[2]) : body.length - 1;
     res.writeHead(range ? 206 : 200, { "Content-Type": mime, "Content-Length": end - start + 1,
       "Accept-Ranges": "bytes", ...(range && { "Content-Range": "bytes " + start + "-" + end + "/" + body.length }) });
+    if (req.method === "HEAD") { res.end(); return; }
     if (name === "/large.mp4") {
       for (let i = start; i <= end && !res.destroyed; i += 65536) { res.write(body.subarray(i, Math.min(i + 65536, end + 1))); await delay(45); }
       res.end();
@@ -120,7 +134,8 @@ try {
   origin = "http://127.0.0.1:" + server.address().port;
   let { worker, base } = await launch();
   const page = context.pages()[0];
-  await page.goto(origin);
+  const scannedPage = origin + "/?watch=fixture#feature";
+  await page.goto(scannedPage);
   await page.waitForFunction(() => document.querySelector("#local").videoWidth > 0);
   let popup = await toolbar(page, worker);
   await poll(() => popup('document.querySelector("#status")?.textContent.includes("found") && !document.querySelector("#rescan").disabled'), "page scan");
@@ -128,6 +143,20 @@ try {
   assert.match(listing, /Recommended/i); assert.match(listing, /Feature film/);
   assert.match(listing, /Blob copy/); assert.match(listing, /Streaming player/);
   assert.match(listing, /opaque/); assert.match(listing, /HLS film/);
+  const summary = title => popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent===" +
+    JSON.stringify(title) + ").querySelector('summary').textContent");
+  assert.match(await summary("HLS film"), /0:08.*≈/);
+  assert.match(await summary("Large file"), /0:08.*MB/);
+  assert.match(await summary("Fragmented film"), /0:08.*KB/);
+  assert.match(await summary("DASH film"), /720p.*0:08.*≈/);
+  assert.doesNotMatch(listing, /Deferred film/);
+  await popup("document.getElementById('play').click(); true");
+  await poll(() => popup("!document.getElementById('play').disabled && document.getElementById('results').innerText.includes('Deferred film')"), "explicit playback discovery");
+  // Exercise the popup's response handling independently of per-user native host registration.
+  await popup("chrome.runtime.sendNativeMessage = async (host,m) => { if (m.action!=='inspect') throw Error('Expected metadata lookup'); return {type:'video',title:'Helper result',height:1080,duration:3604,size:123456789,estimated:true,videoId:'fixture',formatId:'hd'} }; document.getElementById('extractor').click(); true");
+  await poll(() => popup("document.getElementById('results').innerText.includes('Helper result')"), "inline yt-dlp result");
+  assert.match(await summary("Helper result"), /1080p.*1:00:04.*≈/);
+  assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(k => k.startsWith("job:")).length), 0);
   const click = name => popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent===" +
     JSON.stringify(name) + ").querySelector('button').click(); true");
   await click("Blob copy");
@@ -135,6 +164,8 @@ try {
   await click("Large file");
   const history = await context.newPage();
   await history.goto(base + "/history.html");
+  await history.locator("a.origin").first().waitFor();
+  assert.equal(await history.locator("a.origin").first().getAttribute("href"), scannedPage);
   const direct = history.locator("article").filter({ has: history.getByRole("button", { name: "Pause", exact: true }) }).first();
   try { await direct.getByRole("button", { name: "Pause", exact: true }).click({timeout: 7000}); }
   catch (error) {
@@ -151,8 +182,10 @@ try {
   const transferOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await click("HLS film");
   const transfer = await transferOpened;
+  assert.equal(await transfer.locator("a.origin").getAttribute("href"), scannedPage);
+  assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(k => k.startsWith("job:")).length), 0);
   await transfer.getByRole("button", { name: "Download", exact: true }).click();
-  await poll(() => transfer.locator("#status").innerText().then(x => /^[1-6] of/.test(x)), "HLS checkpoint");
+  await poll(() => transfer.locator("#status").innerText().then(x => /^[2-6] of/.test(x)), "HLS checkpoint");
   await transfer.getByRole("button", { name: "Pause", exact: true }).click();
   await transfer.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Paused"));
   const savedParts = requests.filter(r => r === "/part0.ts").length;
@@ -160,16 +193,26 @@ try {
   await poll(() => worker.evaluate(async () => Object.values(await chrome.storage.local.get(null))
     .some(item => item.kind === "hls" && item.state === "downloading")), "active transfer before browser exit");
   await context.close();
+  expired = true;
   ({ worker, base } = await launch());
   const restored = context.pages()[0]; await restored.goto(base + "/history.html");
   const reopened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await restored.getByRole("button", { name: "Resume transfer" }).click();
   const resumed = await reopened;
   await resumed.getByRole("button", { name: "Resume download" }).click();
+  await resumed.waitForFunction(() => document.querySelector("#status").textContent.includes("403"));
+  await resumed.locator("#refresh summary").click();
+  await resumed.locator("#playlist-url").fill(origin + "/master.m3u8?token=different-content");
+  await resumed.locator("#verify").click();
+  await resumed.waitForFunction(() => document.querySelector("#status").textContent.includes("differs from the saved checkpoint"));
+  await resumed.locator("#playlist-url").fill(origin + "/master.m3u8?token=renewed");
+  await resumed.locator("#verify").click();
+  await resumed.waitForFunction(() => document.querySelector("#status").textContent.includes("Link updated"));
+  await resumed.getByRole("button", { name: "Resume download" }).click();
   await resumed.getByRole("button", { name: "Save file…" }).waitFor();
   assert.equal(requests.filter(r => r === "/part0.ts").length, savedParts);
   await verifySaved(resumed, "output.ts", Buffer.concat(segments));
-  console.log("Passed HLS pause, browser restart, session recovery and byte-for-byte assembly");
+  console.log("Passed source links, HLS restart, rejected changed content, signed link renewal and byte-for-byte assembly");
   const mediaPage = await context.newPage(); await mediaPage.goto(origin);
   popup = await toolbar(mediaPage, worker);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "fMP4 scan");
@@ -179,6 +222,32 @@ try {
   await fragmentTransfer.getByRole("button", { name: "Download", exact: true }).click();
   await verifySaved(fragmentTransfer, "output.mp4", fragmented);
   console.log("Passed byte-range fMP4 download with initialization map and exact output bytes");
+  await context.addInitScript(() => {
+    if (!location.href.startsWith("chrome-extension://") || location.pathname !== "/transfer.html") return;
+    chrome.runtime.connectNative = () => {
+      let receive;
+      return { onMessage: { addListener: fn => { receive = fn; } }, onDisconnect: { addListener() {} }, disconnect() {},
+        postMessage(request) {
+          window.testNativeRequest = request;
+          receive({ type: "progress", message: "Testing format handoff", bytes: 1234, total: 1234 });
+          receive({ type: "done", filename: "selected-format.mp4" });
+        } };
+    };
+  });
+  popup = await toolbar(mediaPage, worker);
+  await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "native handoff scan");
+  await popup("chrome.runtime.sendNativeMessage=async()=>({type:'video',title:'Selected native format',videoId:'fixture',formatId:'video+audio'});document.getElementById('extractor').click();true");
+  await poll(() => popup("document.getElementById('results').innerText.includes('Selected native format')"), "selected format");
+  const nativeOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
+  await click("Selected native format");
+  const native = await nativeOpened;
+  await native.waitForFunction(() => document.querySelector("#status").textContent === "Saved selected-format.mp4");
+  const handoff = await native.evaluate(() => window.testNativeRequest);
+  assert.equal(handoff.action, "download"); assert.equal(handoff.formatId, "video+audio");
+  assert.equal(handoff.videoId, "fixture"); assert.equal(handoff.url, mediaPage.url());
+  const record = await worker.evaluate(async id => (await chrome.storage.local.get("job:" + id))["job:" + id], handoff.id);
+  assert.equal(record.state, "complete"); assert.equal(record.page.url, mediaPage.url());
+  console.log("Passed toolbar format selection, transfer handoff and native history state with a test transport");
 } finally {
   await context?.close();
   server?.closeAllConnections(); server?.close();

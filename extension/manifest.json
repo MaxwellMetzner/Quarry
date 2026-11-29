@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "VidEO",
   "description": "Find videos on the current page, compare sources, and download the best match.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",
   "permissions": ["scripting", "downloads", "storage", "webRequest", "webNavigation", "nativeMessaging"],

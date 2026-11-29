@@ -1,4 +1,21 @@
-import { responseCandidate } from "./catalog.js";
+import { responseCandidate, sourcePage } from "./catalog.js";
+import { lockKey } from "./sessions.js";
+
+// The first release kept unopened extractor/quality previews in download history.
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason !== "update") return;
+  const old = await chrome.storage.local.get(null);
+  for (const [key, item] of Object.entries(old)) {
+    if (!key.startsWith("job:") || item.state !== "new" || item.total) continue;
+    await navigator.locks.request(lockKey(item.id), { ifAvailable: true }, async lock => {
+      if (!lock) return;
+      const current = (await chrome.storage.local.get(key))[key];
+      if (current?.state !== "new" || current.total) return;
+      await chrome.storage.session.set({ [key]: current });
+      await chrome.storage.local.remove(key);
+    });
+  }
+});
 
 // Serialize changes for a tab. Chrome may suspend the worker between two responses.
 const pending = new Map();
@@ -45,7 +62,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (!/^https?:\/\//.test(message.url)) throw new Error("Invalid media address.");
     const id = await chrome.downloads.download({ url: message.url, ...(message.filename && { filename: message.filename }),
       conflictAction: "uniquify" });
-    await chrome.storage.local.set({ ["direct:" + id]: { id, created: Date.now(), title: message.title, kind: "direct" } });
+    await chrome.storage.local.set({ ["direct:" + id]: { id, created: Date.now(), title: message.title, kind: "direct",
+      page: sourcePage(message.page?.url, message.page?.title) } });
     respond({ ok: true });
   })().catch(error => respond({ ok: false, message: error.message }));
   return true;
@@ -57,7 +75,7 @@ chrome.downloads.onCreated.addListener(async item => {
   const pending = (await chrome.storage.session.get(key))[key];
   if (!pending || Date.now() - pending.time >= 60000) return;
   await chrome.storage.local.set({ ["direct:" + item.id]: { id: item.id, created: Date.parse(item.startTime),
-    title: pending?.title || "", kind: "direct" } });
+    title: pending.title || "", kind: "direct", page: pending.page } });
   await chrome.storage.session.remove(key);
 });
 chrome.downloads.onErased.addListener(id => chrome.storage.local.remove("direct:" + id));

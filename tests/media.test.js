@@ -1,9 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { associateStreams, mediaType, rankedCandidates, responseCandidate, safeName } from "../extension/catalog.js";
-import { parsePlaylist, writePart } from "../extension/hls.js";
+import { associateStreams, formatDuration, mediaType, rankedCandidates, responseCandidate, safeName, sourcePage } from "../extension/catalog.js";
+import { parsePlaylist, sameLayout, writePart } from "../extension/hls.js";
 
 const base = "https://example.test/path/master.m3u8?token=original";
+test("format real media duration, parse structured size, and retain the scanned page route", () => {
+  const [row] = rankedCandidates([{ url: "https://cdn.test/movie.mp4", source: "Metadata", isoDuration: "PT1H2M3.25S", contentSize: "2 MiB" }]);
+  assert.equal(formatDuration(row.duration), "1:02:03");
+  assert.equal(formatDuration(67), "1:07");
+  assert.equal(formatDuration(Infinity), "");
+  assert.equal(row.size, 2 * 1024 ** 2);
+  assert.equal(sourcePage("https://example.test/?watch=43#part-3", "Film").url, "https://example.test/?watch=43#part-3");
+  assert.equal(sourcePage("javascript:void(0)"), null);
+});
+test("accept rotated signatures only with matching segment identities, durations, sequence and byte ranges", () => {
+  const playlist = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:14\n#EXTINF:8,\n#EXT-X-BYTERANGE:20@0\nseg.ts?id=9&token=old\n#EXT-X-ENDLIST";
+  const original = parsePlaylist(playlist, base);
+  const changed = (a, b) => parsePlaylist(playlist.replace(a, b), base);
+  assert.equal(sameLayout(original, changed("token=old", "token=new")), true);
+  for (const [a, b] of [["id=9", "id=10"], ["SEQUENCE:14", "SEQUENCE:15"], ["EXTINF:8", "EXTINF:9"], ["20@0", "20@1"]]) {
+    assert.equal(sameLayout(original, changed(a, b)), false);
+  }
+});
 test("find opaque media by MIME, keep signed URLs, and suppress fragments", () => {
   assert.equal(mediaType(base.replace("master.m3u8", "play"), "application/vnd.apple.mpegurl"), "hls");
   assert.equal(mediaType("https://cdn.test/opaque", "video/mp4"), "file");

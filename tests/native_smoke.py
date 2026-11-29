@@ -89,7 +89,7 @@ def main():
                     length, = struct.unpack("=I", header)
                     message = json.loads(proc.stdout.read(length))
                     assert message["type"] != "error", message
-                    if message["type"] in ("paused", "done"):
+                    if message["type"] in ("paused", "done", "video"):
                         return message
                     if pause and message["message"].startswith("Downloaded"):
                         time.sleep(.12)
@@ -108,6 +108,13 @@ def main():
             assert any(start > 0 for start in ranges), "Expected yt-dlp to resume from a saved byte offset"
             print("Passed native protocol, yt-dlp pause, HTTP Range resume, and output byte comparison")
             request.update(id=str(uuid4()), url=f"http://127.0.0.1:{server.server_port}/dash/manifest.mpd")
+            request["action"] = "inspect"
+            count = len(list((root / "Downloads" / "VidEO").iterdir()))
+            preview = run(False)
+            assert preview["type"] == "video" and preview["height"] == 180 and preview["duration"] > 0
+            assert preview["formatId"] and preview["videoId"]
+            assert count == len(list((root / "Downloads" / "VidEO").iterdir()))
+            request.update(action="download", formatId=preview["formatId"], videoId=preview["videoId"])
             result = run(False)
             subprocess.run([ffmpeg, "-loglevel", "error", "-i", result["filename"], "-map", "0:v:0", "-map", "0:a:0",
                             "-f", "null", "-"], check=True)

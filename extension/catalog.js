@@ -43,6 +43,48 @@ export function formatBytes(n) {
   return (n / 1024 ** 3).toFixed(2) + " GB";
 }
 
+export function formatDuration(seconds) {
+  if (!(seconds > 0) || !Number.isFinite(seconds)) return "";
+  const total = Math.round(seconds), hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  return (hours ? hours + ":" + String(minutes).padStart(2, "0") : minutes) + ":" + String(total % 60).padStart(2, "0");
+}
+
+export function sourcePage(raw, title = "") {
+  try {
+    const url = new URL(raw);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    return { url: url.href, title: String(title || url.hostname).slice(0, 200) };
+  } catch { return null; }
+}
+
+export function sourceLink(job) {
+  const page = sourcePage(job.page?.url || (job.kind === "site" && job.url), job.page?.title || job.title);
+  if (!page) return null;
+  const link = document.createElement("a");
+  link.className = "origin";
+  link.href = page.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.title = page.title + "\n" + page.url;
+  link.textContent = "Open source page · " + new URL(page.url).hostname;
+  return link;
+}
+
+export function structuredDuration(value) {
+  if (typeof value !== "string") return 0;
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i.exec(value || "");
+  return m ? Number(m[1] || 0) * 86400 + Number(m[2] || 0) * 3600 + Number(m[3] || 0) * 60 + Number(m[4] || 0) : 0;
+}
+
+function structuredSize(value) {
+  if (!["number", "string"].includes(typeof value)) return 0;
+  const m = /^(\d+(?:\.\d+)?)\s*(bytes?|[kmgt]i?b|b)?$/i.exec(value || "");
+  if (!m) return 0;
+  const unit = (m[2] || "b").toLowerCase();
+  return Number(m[1]) * (unit.includes("i") ? 1024 : 1000) ** Math.max(0, "bkmgt".indexOf(unit[0]));
+}
+
 export function responseCandidate(details) {
   if (details.method !== "GET" || ![200, 206].includes(details.statusCode) || !details.documentId) return null;
   const headers = Object.fromEntries((details.responseHeaders || []).map(h => [h.name.toLowerCase(), h.value]));
@@ -60,15 +102,16 @@ export function rankedCandidates(rows) {
   for (const row of rows) {
     const kind = row.kind || mediaType(row.url, row.mime, row.source === "Player" || row.trustedVideo);
     if (!kind) continue;
-    const key = row.url.split("#")[0];
+    const key = (kind === "native" ? "native " : "") + row.url.split("#")[0];
     const prev = merged.get(key) || {};
-    const mediaSize = ["file", "blob"].includes(kind) || row.estimated ? row.size || 0 : 0;
+    const mediaSize = ["file", "blob", "native"].includes(kind) || row.estimated || row.mediaBytes
+      ? row.size || structuredSize(row.contentSize) : 0;
     const primary = (evidence[prev.source] || 0) > (evidence[row.source] || 0) ? prev : row;
     merged.set(key, {
       ...prev, ...primary, url: row.url, kind: prev.kind === "file" ? kind : prev.kind || kind,
       mime: row.mime || prev.mime, title: primary.title || prev.title || row.title,
       width: Math.max(prev.width || 0, row.width || 0), height: Math.max(prev.height || 0, row.height || 0),
-      size: Math.max(prev.size || 0, mediaSize), duration: Math.max(prev.duration || 0, row.duration || 0),
+      size: Math.max(prev.size || 0, mediaSize), duration: Math.max(prev.duration || 0, row.duration || structuredDuration(row.isoDuration)),
       playing: Boolean(prev.playing || row.playing), area: Math.max(prev.area || 0, row.area || 0),
       observed: Boolean(prev.observed || row.observed || ["Network", "Resource"].includes(row.source)),
     });
@@ -98,7 +141,7 @@ export function associateStreams(items) {
     stream.playing = player.playing;
     stream.height ||= player.height;
     stream.duration ||= player.duration;
-    if (stream.bitrate && stream.duration) {
+    if (!stream.size && stream.bitrate && stream.duration) {
       stream.size = stream.bitrate * stream.duration / 8;
       stream.estimated = true;
     }

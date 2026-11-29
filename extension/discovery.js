@@ -46,14 +46,16 @@ export async function scanFrame(since) {
   for (const key of ["og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"]) {
     const mime = key.startsWith("twitter") ? meta("twitter:player:stream:content_type") : meta("og:video:type");
     if (mime !== "text/html") add(meta(key), "Metadata", { title: meta("og:title") || baseTitle, mime,
-      width: Number(meta("og:video:width")) || 0, height: Number(meta("og:video:height")) || 0 });
+      width: Number(meta("og:video:width")) || 0, height: Number(meta("og:video:height")) || 0,
+      duration: Number(meta("video:duration") || meta("og:video:duration")) || 0 });
   }
   function inspect(value, depth = 0) {
     if (!value || typeof value !== "object" || depth > 20 || rows.length >= 500) return;
     if ([value["@type"]].flat().some(t => typeof t === "string" && /(?:^|\/)VideoObject$/i.test(t))) {
       add(value.contentUrl, "Metadata", { title: String(value.name || baseTitle).slice(0, 160),
         width: parseInt(value.width) || 0, height: parseInt(value.height) || 0,
-        mime: typeof value.encodingFormat === "string" ? value.encodingFormat : "", trustedVideo: true });
+        mime: typeof value.encodingFormat === "string" ? value.encodingFormat : "", trustedVideo: true,
+        isoDuration: value.duration, contentSize: value.contentSize });
     }
     for (const child of Object.values(value)) if (typeof child === "object") inspect(child, depth + 1);
   }

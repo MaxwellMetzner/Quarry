@@ -1,4 +1,4 @@
-import { formatBytes } from "./catalog.js";
+import { formatBytes, sourceLink } from "./catalog.js";
 import { clearStage, lockKey } from "./sessions.js";
 
 const list = document.getElementById("list");
@@ -27,7 +27,7 @@ async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const records = Object.entries(await chrome.storage.local.get(null)).filter(([k]) => /^(job|direct):/.test(k))
+    const records = Object.entries(await chrome.storage.local.get(null)).filter(([k, j]) => /^(job|direct):/.test(k) && (j.state !== "new" || j.total))
       .sort((a, b) => b[1].created - a[1].created);
     const locks = new Set((await navigator.locks.query()).held.map(l => l.name));
     const rows = await Promise.all(records.map(async ([key, item]) => {
@@ -58,22 +58,28 @@ async function refresh() {
       };
       if (item.kind === "direct") {
         const state = direct?.paused ? "Paused" : ({ in_progress: "Downloading", complete: "Complete", interrupted: "Interrupted" })[direct?.state];
-        info.textContent = [state || "Removed from Chrome Downloads", formatBytes(direct?.bytesReceived),
+        info.textContent = [state || "Removed from Chrome Downloads", "Chrome", formatBytes(direct?.bytesReceived),
           direct?.totalBytes > 0 && "of " + formatBytes(direct.totalBytes), direct?.error].filter(Boolean).join(" · ");
         if (direct?.state === "in_progress" && !direct.paused) button("Pause", () => chrome.downloads.pause(item.id));
         if (direct?.canResume) button("Resume", () => chrome.downloads.resume(item.id));
+        if (direct?.state === "interrupted" && !direct.canResume) info.textContent += ". Scan the page again to start a new download.";
         if (direct?.state === "complete" && direct.exists) button("Show in folder", () => chrome.downloads.show(item.id));
         if (direct?.state !== "in_progress") button("Forget", () => forget(key, item));
       } else {
         let state = item.state;
         if (state === "downloading" && !open) state = "paused";
-        info.textContent = [({ "new": "Ready to start", ready: "Ready to save", complete: "Complete",
+        info.textContent = [({ "new": "Paused", ready: "Ready to save", complete: "Complete",
           paused: "Paused", downloading: "Downloading" })[state], item.native ? "yt-dlp" : item.kind.toUpperCase(),
-          item.total && (item.next || 0) + "/" + item.total + " parts", formatBytes(item.bytes), item.filename].filter(Boolean).join(" · ");
+          item.total && (item.next || 0) + "/" + item.total + " parts", formatBytes(item.bytes),
+          item.native && state !== "complete" && item.trackBytes && ("Current track " + formatBytes(item.trackBytes) +
+            (item.trackTotal ? " of " + formatBytes(item.trackTotal) : "")), item.filename].filter(Boolean).join(" · ");
         if (state !== "complete") button(open ? "Open transfer" : state === "paused" ? "Resume transfer" : "Open transfer", () => showTransfer(item.id));
         if (!open) button("Forget", () => forget(key, item));
       }
-      card.append(title, info, actions); list.append(card);
+      card.append(title, info);
+      const origin = sourceLink(item);
+      if (origin) card.append(origin);
+      card.append(actions); list.append(card);
     }
     if (focus) [...list.querySelectorAll("button")].find(b => b.dataset.action === focus)?.focus();
   } catch (error) { status.textContent = error.message; }
