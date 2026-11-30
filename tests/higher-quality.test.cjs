@@ -36,7 +36,8 @@ function inspector(images = {}, timers = {}) {
   };
   const source = readFileSync(path.join(__dirname, "..", "extension", "images", "inspector.js"), "utf8");
   vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, `
-    globalThis.api = { higherQualityUrls, discoverHigherQuality, measureImage, getBestCandidate, ensureDetailSelection, getSortedCandidates };
+    globalThis.api = { higherQualityUrls, discoverHigherQuality, measureImage, getBestCandidate, ensureDetailSelection, getSortedCandidates,
+      imageGroupKeys, parseSrcset, splitCssLayers, extractCssImageCandidates };
   })();`), context);
   return { ...context.api, loads };
 }
@@ -64,6 +65,30 @@ test("preserves unrelated parameters and avoids signed URL rewrites", () => {
   }
   assert.equal(api.higherQualityUrls("data:image/png;base64,abc").length, 0);
   assert.equal(api.higherQualityUrls("blob:https://example.com/id").length, 0);
+});
+
+test("group resize variants within an asset and preserve distinct identities, signatures and lazy originals", () => {
+  const { imageGroupKeys } = inspector();
+  const keys = (url, attrs) => imageGroupKeys({ ...selection(url, attrs), kind: "img" });
+  const common = (a, b) => a.some(key => b.includes(key));
+  const url = "https://example.com/photo?id=1";
+  assert.ok(common(keys(url + "&w=80"), keys(url + "&w=320")));
+  assert.ok(!common(keys(url + "&w=80"), keys(url.replace("id=1", "id=2") + "&w=80")));
+  assert.ok(!common(keys(url + "&token=x&w=80"), keys(url + "&token=x&w=320")));
+  assert.ok(!common(keys(url, { "data-full": "/first.png" }), keys(url, { "data-full": "/second.png" })));
+});
+
+test("preserve commas in responsive URLs and separate independent CSS background layers", () => {
+  const { parseSrcset, splitCssLayers, extractCssImageCandidates } = inspector();
+  const sources = parseSrcset("data:image/png;base64,AAAA 1x, https://cdn.test/w_800,h_600/photo.png 2x");
+  assert.equal(sources.length, 2);
+  assert.equal(sources[0].url, "data:image/png;base64,AAAA");
+  assert.equal(sources[1].url, "https://cdn.test/w_800,h_600/photo.png");
+  const layers = splitCssLayers('image-set(url("a,b.png") 1dppx, url("hd.png") 2dppx), url("other.png")');
+  assert.equal(layers.length, 2);
+  const renditions = extractCssImageCandidates(layers[0]);
+  assert.equal(renditions[0].url, "https://example.com/a,b.png");
+  assert.equal(renditions[1].density, 2);
 });
 
 test("tries thumbnail filenames and Twitter originals", () => {

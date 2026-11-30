@@ -80,9 +80,19 @@ progress { width:100%; accent-color:var(--strong); }
 #check-helper { margin: 6px 0; }
 .track-choice { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .track-choice select { max-width: 75%; }
-.media-views { display:flex; gap:4px; padding:8px 16px 0; }
+.media-toolbar { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; align-items:center;
+  justify-content:space-between; gap:6px; padding:8px 16px; background:var(--paper); border-bottom:1px solid var(--border); }
+.media-views { display:flex; gap:2px; }
+.media-toolbar button { padding:5px 8px; }
 .media-views button { background:transparent; color:var(--muted); }
 .media-views button[aria-pressed="true"] { color:var(--strong); background:var(--tint); border-color:var(--border); }
+.media-actions { display:flex; gap:5px; }
+.player-tools { margin-top:9px; font-size:12px; color:var(--muted); }
+.player-tools summary { cursor:pointer; width:fit-content; }
+.player-tools .scan-actions { margin-top:5px; }
+.image-quality { display:flex; align-items:center; gap:5px; margin-top:3px; }
+.check-sizes { flex:none; font-size:11px; }
+.image-quality .quality-choice { min-width:0; }
 .image-tools { display:flex; align-items:center; justify-content:space-between; margin:10px 0; }
 .image-tools label, #image-status, #image-notice { font-size:13px; color:var(--muted); }
 #image-status, #image-notice { margin:8px 0; }

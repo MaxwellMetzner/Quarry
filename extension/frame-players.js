@@ -60,6 +60,17 @@ globalThis.vidEoPlayers ??= (() => {
     }
     return null;
   }
-  return { roots, isPlay, id, hit };
+  function sources(video) {
+    if (!video) return [];
+    const current = video.currentSrc || video.src;
+    const rows = [];
+    if (current) rows.push({ url: current, width: video.videoWidth, height: video.videoHeight, current: true });
+    for (const node of video.querySelectorAll("source[src]")) {
+      const label = node.getAttribute("size") || node.getAttribute("res") || node.getAttribute("label") || "";
+      rows.push({ url: node.src, height: Number(label.match(/^\d{2,4}(?=p?$)/i)?.[0]) || 0, mime: node.type, current: node.src === current });
+    }
+    return rows;
+  }
+  return { roots, isPlay, id, hit, sources };
 })();
 void 0;

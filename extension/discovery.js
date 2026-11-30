@@ -15,17 +15,11 @@ export async function scanFrame(since, probeBlobs = true) {
       const rect = video.getBoundingClientRect();
       const visibleWidth = Math.max(0, Math.min(innerWidth, rect.right) - Math.max(0, rect.left));
       const visibleHeight = Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top));
-      const current = video.currentSrc || video.getAttribute("src");
       const fields = { playerId: vidEoPlayers.id(video), title: video.getAttribute("aria-label") || video.title || baseTitle,
         duration: Number.isFinite(video.duration) ? video.duration : 0,
         area: visibleWidth * visibleHeight, playing: !video.paused && !video.ended };
-      if (current) add(current, "Player", { ...fields, width: video.videoWidth, height: video.videoHeight });
-      for (const node of video.querySelectorAll("source[src]")) {
-        const label = node.getAttribute("size") || node.getAttribute("res") || node.getAttribute("label") || "";
-        add(node.src, "Player", { ...fields, playing: fields.playing && node.src === current,
-          height: Number(label.match(/^\d{2,4}(?=p?$)/i)?.[0]) || 0, mime: node.type });
-      }
-      if (!current && video.srcObject) rows.push({ kind: "stream", url: location.href, source: "Player", ...fields });
+      for (const row of vidEoPlayers.sources(video)) add(row.url, "Player", { ...fields, ...row, playing: fields.playing && row.current });
+      if (!video.currentSrc && !video.src && video.srcObject) rows.push({ kind: "stream", url: location.href, source: "Player", ...fields });
     }
     for (const link of root.querySelectorAll("a[href]")) {
       if (/\.(?:mp4|m4v|webm|mov|ogv|mkv|avi|flv|mpeg|mpg|3gp|m3u8|mpd)(?:[?#]|$)/i.test(link.pathname)) {

@@ -595,6 +595,16 @@
   let toolbarItems = new Map();
   let nextItemId = 0;
 
+  function toolbarSources(item) {
+    const ids = new Map(item.candidates.map((c, index) => [c, String(index)]));
+    return getSortedCandidates(item).map(c => ({
+      id: ids.get(c), current: c.url === item.url, width: c.naturalWidth, height: c.naturalHeight,
+      descriptor: candidateDescriptorLabel(c), type: typeLabel(inferMimeFromUrl(c.url)),
+      label: c.label || c.source, size: c.url === item.url ? item.fileSize : performanceInfoForUrl(c.url).size,
+      preview: c.url.startsWith("blob:") || c.url.length > 8192 ? "" : c.url
+    }));
+  }
+
   function scanForToolbar() {
     toolbarItems = new Map();
     return collectPageImages(true).map(item => {
@@ -602,15 +612,34 @@
       toolbarItems.set(id, item);
       const preview = item.url.startsWith("blob:") || item.url.length > 65536 ? "" : item.url;
       const name = /^https?:|^file:/.test(item.url) && new URL(item.url).pathname.split("/").pop();
+      const sources = toolbarSources(item), current = sources.find(s => s.current);
       return { id, preview, title: item.alt || name || kindLabel(item.kind), kind: kindLabel(item.kind),
-        width: item.naturalWidth, height: item.naturalHeight, size: item.fileSize };
+        width: current?.width, height: current?.height, descriptor: current?.descriptor, size: item.fileSize,
+        area: (item.naturalWidth || 0) * (item.naturalHeight || 0),
+        sources, canCheck: originalHints(item).length > 0 ||
+          item.candidates.some(c => higherQualityUrls(c.url).length) };
     });
   }
 
-  async function saveFromToolbar(id, format) {
+  function toolbarItem(id) {
     const item = toolbarItems.get(id);
-    if (!item || !item.element.isConnected) throw new Error("The image changed. Scan this page again.");
-    const url = await bestImageSource(item);
+    if (!item || !item.element.isConnected || (item.kind === "img" &&
+        !item.candidates.some(c => c.url === (item.element.currentSrc || item.element.src)))) {
+      throw new Error("The image changed. Scan this page again.");
+    }
+    return item;
+  }
+
+  async function checkToolbarSources(id) {
+    const item = toolbarItem(id);
+    await bestImageSource(item);
+    return toolbarSources(item);
+  }
+
+  async function saveFromToolbar(id, format, sourceId = "auto") {
+    const item = toolbarItem(id);
+    const url = sourceId === "auto" ? await bestImageSource(item) : item.candidates.find((_, i) => String(i) === sourceId)?.url;
+    if (!url) throw new Error("This image source is unavailable. Scan this page again.");
     return saveImage(url, item, format);
   }
 
@@ -643,7 +672,7 @@
       url: address, format, filenameBase: item && filenameBase(item, url), title: item?.alt || undefined });
   }
 
-  window.frameHarborImages = { setEnabled, scanForToolbar, saveFromToolbar,
+  window.frameHarborImages = { setEnabled, scanForToolbar, checkToolbarSources, saveFromToolbar,
     saveOriginalUrl: url => saveImage(url, null, "original") };
 
   function setEnabled(token) {
@@ -931,7 +960,7 @@
       return selectionFromSvgImage(element);
     }
 
-    return selectionFromBackground(element);
+    return backgroundSelections(element, false, false)[0] || null;
   }
 
   function selectionFromImage(img, includeOffscreen = false) {
@@ -1040,40 +1069,24 @@
     });
   }
 
-  function selectionFromBackground(element, includeOffscreen = false) {
+  function backgroundSelections(element, includeOffscreen, separateLayers) {
     if (element === document.body || element === document.documentElement) {
-      return null;
+      return [];
     }
 
     const rect = visibleRect(element, includeOffscreen);
     if (!rect) {
-      return null;
+      return [];
     }
 
     const style = getComputedStyle(element);
-    const backgroundCandidates = extractCssImageCandidates(style.backgroundImage);
-    if (!backgroundCandidates.length) {
-      return null;
-    }
-
-    const candidates = backgroundCandidates.map((candidate, index) => ({
-      ...candidate,
-      source: "css",
-      label: candidate.descriptor || (index === 0 ? "Background image" : `Background layer ${index + 1}`),
-      priority: index === 0 ? 1 : 0
-    }));
-
-    return finalizeSelection({
-      kind: "background",
-      element,
-      url: backgroundCandidates[0].url,
-      rect,
-      naturalWidth: null,
-      naturalHeight: null,
-      renderedWidth: rect.width,
-      renderedHeight: rect.height,
-      alt: "",
-      candidates
+    if (style.backgroundImage === "none") return [];
+    const layers = separateLayers ? splitCssLayers(style.backgroundImage) : [style.backgroundImage];
+    return layers.flatMap(layer => {
+      const candidates = extractCssImageCandidates(layer).map((c, i) => ({ ...c, source: "css",
+        label: c.descriptor || (i === 0 ? "Background image" : "Background layer " + (i + 1)), priority: i === 0 ? 1 : 0 }));
+      return candidates.length ? [finalizeSelection({ kind: "background", element, url: candidates[0].url, rect,
+        naturalWidth: null, naturalHeight: null, renderedWidth: rect.width, renderedHeight: rect.height, alt: "", candidates })] : [];
     });
   }
 
@@ -1104,7 +1117,8 @@
     }
 
     for (const candidate of selection.candidates) {
-      if (candidate.url !== selection.url) {
+      // A responsive <img>'s naturalWidth can be density-corrected. Measure its URL for actual pixels.
+      if (candidate.url !== selection.url || candidate.density || candidate.width) {
         continue;
       }
 
@@ -1291,16 +1305,60 @@
     parts.panel.hidden = false;
   }
 
+  function originalHints(item) {
+    return [...(item.extraOriginals || []), ...["data-original", "data-full", "data-full-src", "data-large", "data-zoom-image"]
+      .map(label => ({ url: resolveUrl(item.element.getAttribute(label)), label }))
+      .filter(c => /^https?:/i.test(c.url))];
+  }
+
+  function imageGroupKeys(item) {
+    if (item.kind !== "img") return [item.kind + ":" + item.url];
+    const originals = originalHints(item);
+    const urls = new Set(originals.map(c => c.url));
+    // Distinct lazy-loaded images can share the same placeholder.
+    if (!originals.length) urls.add(item.url);
+    for (const c of item.candidates) {
+      if ((c.width || c.density || c.source === "link") && (!originals.length || c.url !== item.url)) urls.add(c.url);
+    }
+    const keys = [];
+    for (const raw of urls) {
+      keys.push("img:" + raw);
+      if (!/^https?:/.test(raw)) continue;
+      const url = new URL(raw);
+      if ([...url.searchParams.keys()].some(k => signedParameter.test(k))) continue;
+      let resized = false;
+      for (const key of [...url.searchParams.keys()]) {
+        if (/^(?:width|height|w|h|dpr)$/i.test(key) && /^\d+(?:\.\d+)?$/.test(url.searchParams.get(key))) {
+          url.searchParams.delete(key);
+          resized = true;
+        }
+      }
+      if (resized) keys.push("img:" + url.href);
+    }
+    return keys;
+  }
+
   function collectPageImages(includeOffscreen = false) {
-    const seen = new Set();
+    const byKey = new Map();
     const results = [];
 
     const add = (selection) => {
-      if (!selection || seen.has(selection.url) || results.length >= MAX_SCAN_ITEMS) {
-        return;
+      if (!selection) return;
+      const keys = imageGroupKeys(selection);
+      const matches = [...new Set(keys.map(key => byKey.get(key)).filter(Boolean))];
+      const first = matches[0];
+      if (first) {
+        for (const other of [...matches.slice(1), selection]) {
+          first.candidates = dedupeCandidates([...first.candidates, ...other.candidates]);
+          first.extraOriginals = [...new Map([...(first.extraOriginals || []), ...originalHints(other)].map(c => [c.url, c])).values()];
+        }
+        for (const other of matches.slice(1)) results.splice(results.indexOf(other), 1);
+        if (matches.length > 1) for (const [key, value] of byKey) if (matches.includes(value)) byKey.set(key, first);
+      } else {
+        if (results.length >= MAX_SCAN_ITEMS) return;
+        results.push(selection);
       }
-      seen.add(selection.url);
-      results.push(selection);
+      for (const key of keys) byKey.set(key, first || selection);
     };
 
     for (const img of document.images) {
@@ -1324,7 +1382,7 @@
         break;
       }
       scanned += 1;
-      add(selectionFromBackground(element, includeOffscreen));
+      for (const layer of backgroundSelections(element, includeOffscreen, true)) add(layer);
     }
 
     return results.sort((a, b) => candidateScore(getBestCandidate(b)) - candidateScore(getBestCandidate(a)));
@@ -1531,33 +1589,35 @@
   }
 
   function parseSrcset(srcset) {
-    return splitSrcset(srcset)
-      .map((part) => {
-        const tokens = part.trim().split(/\s+/);
-        const url = resolveUrl(tokens.shift());
-        if (!url) {
-          return null;
-        }
-
-        const descriptor = tokens.join(" ");
-        const widthToken = tokens.find((token) => /^\d+w$/.test(token));
-        const densityToken = tokens.find((token) => /^\d*\.?\d+x$/.test(token));
-        return {
-          url,
-          descriptor,
-          width: widthToken ? Number.parseInt(widthToken, 10) : null,
-          density: densityToken ? Number.parseFloat(densityToken) : null
-        };
-      })
-      .filter(Boolean);
+    // A comma inside a URL can be part of a data image or a CDN transformation.
+    const urls = /[^,\s]\S*/g, sources = [];
+    let match;
+    while ((match = urls.exec(srcset))) {
+      const token = match[0], url = resolveUrl(token.replace(/,+$/, ""));
+      let descriptor = "";
+      if (!token.endsWith(",")) {
+        const comma = srcset.indexOf(",", urls.lastIndex);
+        const end = comma < 0 ? srcset.length : comma;
+        descriptor = srcset.slice(urls.lastIndex, end).trim();
+        urls.lastIndex = end;
+      }
+      if (url) sources.push({ url, descriptor, width: /^\d+w$/.test(descriptor) ? parseInt(descriptor, 10) : null,
+        density: /^\d*\.?\d+x$/.test(descriptor) ? parseFloat(descriptor) : null });
+    }
+    return sources;
   }
 
-  function splitSrcset(srcset) {
+  function splitCssLayers(value) {
     const parts = [];
     let current = "";
     let depth = 0;
 
-    for (const char of srcset) {
+    let quote = "", escaped = false;
+    for (const char of value) {
+      if (escaped) { current += char; escaped = false; continue; }
+      if (char === "\\") { current += char; escaped = true; continue; }
+      if (quote) { current += char; if (char === quote) quote = ""; continue; }
+      if (char === '"' || char === "'") { quote = char; current += char; continue; }
       if (char === "(") {
         depth += 1;
       } else if (char === ")" && depth > 0) {
@@ -1588,7 +1648,7 @@
 
     const candidates = [];
     const seen = new Set();
-    const regex = /url\((?:"([^"]+)"|'([^']+)'|([^)]*?))\)\s*([0-9]*\.?[0-9]+x|\d+w)?/g;
+    const regex = /url\((?:"([^"]+)"|'([^']+)'|([^)]*?))\)\s*([0-9]*\.?[0-9]+(?:x|dppx)|\d+w)?/g;
     let match;
     while ((match = regex.exec(value))) {
       const raw = (match[1] || match[2] || match[3] || "").trim();
@@ -1598,7 +1658,7 @@
       }
 
       seen.add(url);
-      const descriptor = match[4] || "";
+      const descriptor = (match[4] || "").replace(/dppx$/, "x");
       candidates.push({
         url,
         descriptor,
@@ -1648,6 +1708,7 @@
     return Array.from(byUrl.values());
   }
 
+  const signedParameter = /^(s|sig|signature|token|auth|expires|policy|key-pair-id|x-amz-.+|x-goog-.+)$/i;
   function higherQualityUrls(url) {
     const parsed = new URL(url);
     if (!["http:", "https:"].includes(parsed.protocol)) {
@@ -1655,7 +1716,7 @@
     }
 
     // Signed URLs generally cannot be rewritten without invalidating the signature.
-    if ([...parsed.searchParams.keys()].some((key) => /^(s|sig|signature|token|auth|expires|policy|key-pair-id|x-amz-.+|x-goog-.+)$/i.test(key))) {
+    if ([...parsed.searchParams.keys()].some((key) => signedParameter.test(key))) {
       return [];
     }
 
@@ -1702,12 +1763,7 @@
         }
       };
 
-      for (const attribute of ["data-original", "data-full", "data-full-src", "data-large", "data-zoom-image"]) {
-        const url = resolveUrl(selection.element.getAttribute(attribute));
-        if (url && /^https?:/i.test(url)) {
-          addGuess({ url, label: attribute });
-        }
-      }
+      for (const hint of originalHints(selection)) addGuess(hint);
       for (const candidate of selection.candidates) {
         for (const guess of higherQualityUrls(candidate.url)) {
           addGuess(guess);

@@ -116,8 +116,11 @@ try {
     "-hls_flags", "single_file", "-hls_segment_filename", "combined.mp4", "fragment.m3u8"]);
   const film = await readFile(fixture);
   generate(["-i", fixture, "-frames:v", "1", "photo.png"]);
+  generate(["-i", fixture, "-vf", "scale=80:45", "-frames:v", "1", "small.png"]);
+  generate(["-i", fixture, "-vf", "scale=640:360", "-frames:v", "1", "full.png"]);
   generate(["-i", fixture, "-t", "1", "-vf", "fps=3,scale=48:27", "animated.gif"]);
   const photo = await readFile(path.join(temp, "photo.png"));
+  const small = await readFile(path.join(temp, "small.png")), full = await readFile(path.join(temp, "full.png"));
   const animated = await readFile(path.join(temp, "animated.gif"));
   const high = await readFile(path.join(temp, "high.m3u8"), "utf8");
   const fragmented = await readFile(path.join(temp, "combined.mp4"));
@@ -137,8 +140,10 @@ try {
         '<video width="160" src="/film.mp4" poster="/photo.png" title="Film"></video>' +
         '<iframe src="' + origin.replace("127.0.0.1", "localhost") + '/gallery"></iframe>';
     } else if (name === "/gallery") {
-      mime = "text/html"; body = '<img width="120" src="/photo.png" alt="Framed photo">';
+      mime = "text/html"; body = '<img width="120" src="/photo.png" srcset="/small.png 80w, /photo.png 320w" sizes="320px" data-full="/full.png" alt="Framed photo">' +
+        '<img width="40" src="/small.png" alt="Small copy">';
     } else if (name === "/photo.png") { mime = "image/png"; body = photo; }
+    else if (name === "/small.png" || name === "/full.png") { mime = "image/png"; body = name === "/small.png" ? small : full; }
     else if (name === "/animated.gif") { mime = "image/gif"; body = animated; }
     else if (name === "/") {
       mime = "text/html";
@@ -368,9 +373,26 @@ try {
   const embed = players.frameLocator("iframe");
   await embed.locator("#target").waitFor();
   await scanPlayers();
-  await popup("document.getElementById('pick').click();true");
-  await poll(async () => (await state())?.picker && await popupClosed(), "embedded picker");
+  await popup("document.getElementById('select-element').click();true");
+  await poll(async () => (await state())?.picker?.mode === "inspect" && await popupClosed(), "embedded inspector");
   await embed.locator("#target").click();
+  const panel = embed.getByRole("region", { name: "Video inspector" });
+  const selector = panel.getByRole("combobox", { name: "Video source" });
+  await selector.waitFor();
+  await poll(async () => (await selector.locator("option").count()) === 2, "player sources");
+  const low = origin.replace("127.0.0.1", "localhost") + "/film.mp4?low";
+  assert.match(await selector.innerText(), /720p/);
+  await selector.selectOption(low);
+  await panel.getByRole("button", { name: "Download", exact: true }).click();
+  await poll(async () => (await panel.getByRole("status").innerText()).includes("Download started"), "on-page video download");
+  assert.equal(await worker.evaluate(async url => {
+    const [download] = await chrome.downloads.search({ url });
+    return (await chrome.storage.local.get("direct:" + download.id))["direct:" + download.id]?.page.url;
+  }, low), players.url());
+  assert.ok(!await embed.locator("#target").evaluate(() => window.chosenPlayed || window.otherPlayed));
+  await embed.locator('source[res="360"]').evaluate(source => source.setAttribute("res", "540"));
+  await poll(async () => (await selector.innerText()).includes("540p"), "live source change in the pinned player");
+  await panel.getByRole("button", { name: "Download options" }).click();
   await poll(async () => (await state())?.selected?.frameId > 0, "selection in cross-origin frame");
   await readPickedResults();
   assert.equal(await popup("document.querySelector('article.best h2').textContent"), "My film");
@@ -504,7 +526,7 @@ try {
   const row = name => results.locator("#image-results article").filter({ hasText: name });
   await row("Framed photo").waitFor();
   assert.equal(await results.locator("#image-results article").count(), 3);
-  assert.match(await row("Framed photo").innerText(), /320 × 180/);
+  assert.match(await row("Framed photo").innerText(), /320w/);
   await results.reload();
   await row("Animation").getByRole("button").click();
   const savedImage = async (format, title) => worker.evaluate(async ({ format, title }) => {
@@ -516,15 +538,27 @@ try {
   }, { format, title });
   const gif = await poll(() => savedImage("gif", "Animation"), "original animated image");
   assert.deepEqual(await readFile(gif.filename), animated);
+  const portrait = row("Framed photo");
+  const imageQuality = portrait.getByRole("combobox", { name: "Quality for Framed photo" });
+  await portrait.getByRole("button", { name: "Check sizes" }).click();
+  await poll(async () => (await imageQuality.innerText()).includes("640 × 360"), "verified larger version");
+  await imageQuality.selectOption(await imageQuality.locator("option").filter({ hasText: "80 × 45" }).getAttribute("value"));
+  await portrait.getByRole("button", { name: "Download", exact: true }).click();
+  const smallOriginal = await poll(() => savedImage("png", "Framed photo"), "explicit low-resolution source");
+  assert.deepEqual(await readFile(smallOriginal.filename), small);
   await results.locator("#image-format").selectOption("webp");
   await row("Framed photo").getByRole("button").click();
   const webp = await poll(() => savedImage("webp", "Framed photo"), "converted frame image");
   assert.equal(webp.page.url, mixed.url());
   const webpFile = await readFile(webp.filename);
   assert.equal(webpFile.toString("ascii", 8, 12), "WEBP");
+  assert.deepEqual(await worker.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/webp" }));
+    return [bitmap.width, bitmap.height];
+  }, [...webpFile]), [80, 45]);
   await historyView.locator("#media-filter").selectOption("image");
-  await historyView.getByRole("heading", { name: "Framed photo" }).waitFor();
-  assert.equal(await historyView.locator("article").count(), 2);
+  await historyView.getByRole("heading", { name: "Framed photo" }).first().waitFor();
+  assert.equal(await historyView.locator("article").count(), 3);
   await historyView.locator("#media-filter").selectOption("video");
   await entry.waitFor();
   assert.equal(await historyView.getByRole("heading", { name: "Framed photo" }).count(), 0);
@@ -541,8 +575,8 @@ try {
   }
   assert.equal(await worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length), 1);
   await poll(() => worker.evaluate(async () => !Object.keys(await chrome.storage.session.get(null)).some(k => k.startsWith("converted:"))), "released conversion buffers");
-  await results.locator("#image-pick").click();
-  await mixed.frameLocator("iframe").locator("body > img").click();
+  await results.getByRole("button", { name: "Select element" }).click();
+  await mixed.frameLocator("iframe").getByAltText("Framed photo", { exact: true }).first().click();
   await mixed.frameLocator("iframe").locator('[data-part="panel"]:visible').waitFor();
   await mixed.keyboard.press("Escape");
   await poll(() => worker.evaluate(async id => !(await chrome.storage.session.get("tab:" + id))["tab:" + id]?.imageMode, mixedId), "closing all image inspectors");
@@ -556,10 +590,10 @@ try {
   const watchToken = (await mixedState()).watch.token;
   const inspectPopup = await toolbar(mixed, worker);
   await inspectPopup("document.getElementById('images-view').click();true");
-  await poll(() => inspectPopup("!document.getElementById('image-pick').disabled && !document.getElementById('image-panel').hidden"), "image tools");
-  await inspectPopup("document.getElementById('image-pick').click();true");
+  await poll(() => inspectPopup("!document.getElementById('select-element').disabled && !document.getElementById('image-panel').hidden"), "image tools");
+  await inspectPopup("document.getElementById('select-element').click();true");
   await poll(async () => (await mixedState()).imageMode, "image inspector with video watch");
-  await mixed.frameLocator("iframe").locator("body > img").click();
+  await mixed.frameLocator("iframe").getByAltText("Framed photo", { exact: true }).first().click();
   await mixed.keyboard.press("Escape");
   await poll(async () => !(await mixedState()).imageMode, "escape keeps the video watch");
   assert.equal((await mixedState()).watch.token, watchToken);
@@ -585,6 +619,27 @@ try {
     await localResults.waitForFunction(() => /local file|file URLs/.test(document.getElementById("image-status").textContent));
     console.log("Passed local-file access-off guidance");
   }
+  await context.close();
+  ({ worker, base } = await launch());
+  const fresh = await context.newPage(); await fresh.goto(origin + "/mixed");
+  const restoredView = await toolbar(fresh, worker);
+  await poll(() => restoredView("!document.getElementById('image-panel').hidden && !document.getElementById('rescan').disabled"), "Images preference after Chrome restart");
+  await fresh.evaluate(() => {
+    const image = new Image(60, 40); image.alt = "Added after opening"; image.src = "/full.png"; document.body.append(image);
+  });
+  await restoredView("document.getElementById('rescan').click();true");
+  await poll(() => restoredView("document.getElementById('image-results').innerText.includes('Added after opening')"), "shared Scan page for images");
+  await restoredView("document.getElementById('videos-view').click();true");
+  await poll(() => worker.evaluate(async () => (await chrome.storage.local.get('mediaView')).mediaView === "videos"), "Videos preference");
+  const another = await context.newPage(); await another.goto(origin + "/players");
+  const otherToolbar = await toolbar(another, worker);
+  await poll(() => otherToolbar("document.getElementById('videos-view').getAttribute('aria-pressed') === 'true' && !document.getElementById('rescan').disabled"), "Videos on another tab");
+  await another.evaluate(() => {
+    const video = document.createElement("video"); video.title = "Added player"; video.src = "/late.mp4"; document.body.append(video);
+  });
+  await otherToolbar("document.getElementById('rescan').click();true");
+  await poll(() => otherToolbar("document.getElementById('results').innerText.includes('Added player')"), "shared Scan page for videos");
+  console.log("Passed exact image rendition saves and conversion, pinned video downloads and cross-session media choice");
 } finally {
   await context?.close();
   server?.closeAllConnections(); server?.close();

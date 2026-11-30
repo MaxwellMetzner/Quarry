@@ -1,16 +1,18 @@
-import { associateStreams, compareCandidates, fileExtension, formatBytes, formatDuration, groupCandidates, rankedCandidates, recommendationReason, safeName, sourcePage } from "./catalog.js";
+import { associateStreams, compareCandidates, fileExtension, formatBytes, formatDuration, groupCandidates, rankedCandidates, recommendationReason, videoFilename, sourcePage } from "./catalog.js";
 import { addHelperFormats, helperSetupError, indexSources, preferredCaption } from "./helper-results.js";
 import { saveBlob } from "./discovery.js";
 import { enrichCandidates } from "./metadata.js";
 import { cookieSite, siteCookies } from "./site-cookies.js";
 import { scanTab } from "./scan.js";
 import { requestPlayback } from "./playback.js";
-import { bindImageControls, resetImageScan, scanImages, showImageMode } from "./images/popup.js";
+import { qualityMenu } from "./quality-menu.js";
+import { resetImageScan, scanImages } from "./images/popup.js";
 
 const $ = id => document.getElementById(id);
 const sourceTabId = Number(location.hash.match(/^#tab=(\d+)$/)?.[1]);
 let tab, scanning, pageState = {}, browserItems = [], hashes = new Map(), preferences = {};
 let view = "videos";
+let inspectorState = {};
 const choices = new Map();
 const optionId = item => JSON.stringify([item.kind, item.url, item.variantUrl, item.audioUrls, item.bitrate, item.videoFormatId]);
 const labels = { hls: "HLS", dash: "DASH", blob: "Blob", stream: "Player", file: "Video file", native: "yt-dlp" };
@@ -22,8 +24,9 @@ function displayName(item) {
   return path && path.length <= 80 ? path : tab.title || "Video";
 }
 function notify(message) {
-  $("notice").textContent = message;
-  $("notice").hidden = false;
+  const notice = $(view === "images" ? "image-notice" : "notice");
+  notice.textContent = message;
+  notice.hidden = false;
 }
 async function openTransfer(kind, url, title, selection = {}) {
   const id = crypto.randomUUID();
@@ -47,8 +50,7 @@ async function download(item, qualityChosen) {
     return;
   }
   const ext = fileExtension(item);
-  const name = safeName(title);
-  const filename = ext && !name.toLowerCase().endsWith("." + ext) ? name + "." + ext : name;
+  const filename = videoFilename(item, title);
   if (item.kind === "blob") {
     await chrome.storage.session.set({ ["blob:" + item.url]: { time: Date.now(), title, page: sourcePage(tab.url, tab.title) } });
     await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [item.documentId] },
@@ -73,7 +75,7 @@ function render() {
   const expanded = new Set([...$("results").querySelectorAll("details[open]")].map(el => el.parentElement.dataset.source));
   $("results").replaceChildren();
   $("status").textContent = groups.length ? groups.length + (groups.length === 1 ? " result found" : " results found") :
-    "No video found yet. Try Play & scan to load the player.";
+    "No video found yet. Open Player tools and choose Play & scan to load the player.";
   if (pageState.selected && groups.length && !best) {
     $("status").textContent += " · No clear download for the picked player. Try Play & scan this player.";
   }
@@ -102,25 +104,17 @@ function render() {
       finally { button.disabled = false; }
     });
     if (group.options.length > 1) {
-      const quality = text("select", "quality-choice", "");
-      quality.setAttribute("aria-label", "Quality for " + name.textContent);
-      const names = group.options.map(o => [o.height && o.height + "p", o.bitrate && +(o.bitrate / 1000000).toFixed(2) + " Mbps",
+      const options = group.options.map(o => ({ id: optionId(o), label: [o.height && o.height + "p", o.bitrate && +(o.bitrate / 1000000).toFixed(2) + " Mbps",
         o.kind === "file" ? fileExtension(o)?.toUpperCase() : labels[o.kind], o.kind === "native" && o.ext?.toUpperCase(),
         o.codec, o.language, o.size && (o.estimated ? "≈ " : "") + formatBytes(o.size),
-        o.track ? "Merge audio" : o.videoOnly ? "Video only" : o.separate && "Separate tracks"].filter(Boolean).join(" · "));
-      for (const [index, o] of group.options.entries()) {
-        const label = names[index] || "Source";
-        const suffix = names.indexOf(names[index]) !== names.lastIndexOf(names[index]) ? " · Option " + (index + 1) : "";
-        quality.add(new Option(label + suffix, optionId(o)));
-      }
-      quality.value = optionId(item);
-      quality.onchange = () => {
-        choices.set(group.key, quality.value);
-        const picked = group.options.find(o => optionId(o) === quality.value);
+        o.track ? "Merge audio" : o.videoOnly ? "Video only" : o.separate && "Separate tracks"].filter(Boolean).join(" · ") || "Source" }));
+      card.append(qualityMenu(name.textContent, options, optionId(item), value => {
+        choices.set(group.key, value);
+        const picked = group.options.find(o => optionId(o) === value);
         if (picked?.kind === "native" && picked.language && !picked.videoOnly) remember({ audio: picked.language });
         render();
         [...$("results").children].find(c => c.dataset.source === group.key)?.querySelector("select")?.focus();
-      };
+      }));
     }
     if (item.kind === "native") {
       const video = pageState.lookup.video;
@@ -187,12 +181,15 @@ async function scan() {
   $("extractor").disabled = false;
   $("setup").hidden = true;
   $("rescan").disabled = true;
+  $("select-element").disabled = true;
   $("status").textContent = "Scanning this page…";
   $("notice").hidden = true;
   try {
     tab = Number.isInteger(sourceTabId) ? await chrome.tabs.get(sourceTabId) :
       (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
     if (!tab || !/^https?:\/\//.test(tab.url || "")) throw new Error("Open a website with a video to scan it.");
+    if (controller.signal.aborted) return;
+    $("select-element").disabled = false;
     $("site").textContent = new URL(tab.url).hostname;
     $("extractor").hidden = false;
     $("play").hidden = false;
@@ -236,12 +233,13 @@ function pageAction(id, run) {
   };
 }
 pageAction("pick", async () => { await mode("pick"); window.close(); });
+pageAction("select-element", async () => { await mode(view === "images" ? "toggleImages" : "toggleVideoInspector"); window.close(); });
 pageAction("clear", async () => { await mode("clearPick"); await scan(); });
 pageAction("watch", async () => {
   if (pageState.watch) { await mode("stopWatch"); await scan(); }
   else { await mode("armWatch", { baseline: browserItems.flatMap(i => [i.url, ...(i.variants || []).map(v => v.url)]) }); window.close(); }
 });
-$("rescan").addEventListener("click", scan);
+$("rescan").addEventListener("click", () => view === "images" ? scanImages(tab) : scan());
 $("play").addEventListener("click", async () => {
   const targetTab = tab.id;
   $("play").disabled = true;
@@ -251,13 +249,13 @@ $("play").addEventListener("click", async () => {
     if (pageState.selected) await mode("probe");
     const result = await requestPlayback(targetTab, pageState.selected);
     if (result !== "playing" && result !== "requested") {
-      notify("Press Play on the page, then select Scan again. This player needs a manual click.");
+      notify("Press Play on the page, then select Scan page. This player needs a manual click.");
       return;
     }
     await scan();
     notify("Rescanned after requesting playback. If the player is still loading, scan again once it starts.");
   } catch (error) { notify(error.message); }
-  finally { $("play").disabled = false; $("rescan").disabled = false; }
+  finally { $("play").disabled = false; if (view === "videos") $("rescan").disabled = false; }
 });
 function remember(changes) {
   preferences = { ...preferences, ...changes };
@@ -289,8 +287,8 @@ function showLookup() {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "session" || !tab) return;
   const change = changes["tab:" + tab.id];
+  if (change) { inspectorState = change.newValue || {}; showInspectorState(); }
   if (view === "images") {
-    if (change) showImageMode(change.newValue?.imageMode);
     if (change && change.oldValue?.page !== change.newValue?.page) {
       chrome.tabs.get(tab.id).then(current => { tab = current; if (view === "images") scanImages(tab); }).catch(() => {});
     }
@@ -356,9 +354,15 @@ if (Number.isInteger(sourceTabId)) {
     if (id === sourceTabId && (change.url || change.status === "loading")) window.close();
   });
 }
+function showInspectorState() {
+  const active = view === "images" ? inspectorState.imageMode : inspectorState.picker?.mode === "inspect";
+  $("select-element").textContent = active ? "Close inspector" : "Select element";
+}
 async function showView(next, persist = true) {
   view = next;
   const images = next === "images";
+  $("media-heading").textContent = images ? "Page images" : "Page videos";
+  showInspectorState();
   $("images-view").setAttribute("aria-pressed", String(images));
   $("videos-view").setAttribute("aria-pressed", String(!images));
   $("video-panel").hidden = $("video-footer").hidden = images;
@@ -371,16 +375,18 @@ async function showView(next, persist = true) {
   resetImageScan();
   return scan();
 }
-bindImageControls(() => tab);
 $("videos-view").onclick = () => showView("videos");
 $("images-view").onclick = () => showView("images");
 async function openPopup() {
   tab = Number.isInteger(sourceTabId) ? await chrome.tabs.get(sourceTabId) :
     (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   const key = "tab:" + tab?.id;
-  const state = (await chrome.storage.session.get(key))[key];
+  const [session, prefs] = await Promise.all([chrome.storage.session.get(key), chrome.storage.local.get("mediaView")]);
+  const state = session[key];
   $("site").textContent = tab?.url ? new URL(tab.url).hostname || (tab.url.startsWith("file:") ? "Local file" : "") : "";
-  showImageMode(state?.imageMode);
-  await showView(state?.view || (tab?.url?.startsWith("file:") ? "images" : "videos"), false);
+  inspectorState = state || {};
+  $("videos-view").disabled = $("images-view").disabled = false;
+  const activeView = state?.imageMode ? "images" : state?.picker ? "videos" : null;
+  await showView(activeView || prefs.mediaView || state?.view || (tab?.url?.startsWith("file:") ? "images" : "videos"), false);
 }
 openPopup().catch(error => notify(error.message));

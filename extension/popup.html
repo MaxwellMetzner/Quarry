@@ -6,17 +6,23 @@
 </head>
 <body class="popup">
   <header><span class="brand"><i aria-hidden="true"></i>FrameHarbor</span><span id="site"></span></header>
-  <nav class="media-views" aria-label="Media type">
-    <button id="videos-view" aria-pressed="true" aria-controls="video-panel">Videos</button>
-    <button id="images-view" aria-pressed="false" aria-controls="image-panel">Images</button>
-  </nav>
+  <div class="media-toolbar">
+    <nav class="media-views" aria-label="Media type">
+      <button id="videos-view" aria-pressed="true" aria-controls="video-panel" disabled>Videos</button>
+      <button id="images-view" aria-pressed="false" aria-controls="image-panel" disabled>Images</button>
+    </nav>
+    <div class="media-actions" role="group" aria-label="Page actions">
+      <button id="select-element" disabled>Select element</button><button id="rescan" class="quiet" disabled>Scan page</button>
+    </div>
+  </div>
   <main>
+    <div class="heading"><h1 id="media-heading">Page videos</h1></div>
     <section id="video-panel" aria-label="Videos">
-    <div class="heading"><h1>Page videos</h1><button id="rescan" class="quiet">Scan again</button></div>
-    <div class="scan-actions" id="tools" hidden>
+    <details class="player-tools" id="tools" hidden><summary>Player tools</summary><div class="scan-actions">
       <button id="pick" class="quiet">Pick a video</button>
       <button id="watch" class="quiet">Watch while I press Play</button>
-      <button id="play" class="quiet" hidden>Play &amp; scan</button><button id="clear" class="text-button" hidden>Clear selection</button></div>
+      <button id="play" class="quiet" hidden>Play &amp; scan</button></div></details>
+    <button id="clear" class="text-button" hidden>Clear selection</button>
     <p id="selection" hidden></p>
     <p id="status" role="status">Scanning this page…</p>
     <div id="results"></div>
@@ -31,9 +37,7 @@
       <code>python -m pip install -U yt-dlp</code><code id="install"></code></div>
     </section>
     <section id="image-panel" aria-label="Images" hidden>
-      <div class="heading"><h1>Page images</h1><button id="image-rescan" class="quiet">Scan again</button></div>
-      <div class="image-tools"><button id="image-pick" class="quiet">Inspect on page</button>
-        <label>Save as <select id="image-format"><option value="original">Original</option></select></label></div>
+      <div class="image-tools"><label>Save as <select id="image-format"><option value="original">Original</option></select></label></div>
       <p id="image-status" role="status"></p>
       <div id="image-results"></div>
       <p id="image-notice" role="status" hidden></p>

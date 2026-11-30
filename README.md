@@ -6,21 +6,26 @@ FrameHarbor brings ImageInspector and VidEO into one Chrome extension. Open the 
 
 1. Open `chrome://extensions` in Chrome 120 or newer.
 2. Enable **Developer mode**, select **Load unpacked**, and choose the **extension** folder in this repository.
-3. Pin **FrameHarbor** to the toolbar. Open a page and choose **Images** or **Videos**. Reopening the toolbar on that tab restores the view for the current page.
+3. Pin **FrameHarbor** to the toolbar and choose **Images** or **Videos**. Chrome remembers your choice across tabs and restarts. Reopening a tab with an active inspector shows that inspector’s media type.
+
+Both views open with a page scan. Choose **Scan page** to refresh the list after more media loads, or **Select element** to inspect a particular image or player. Press **Esc** to leave the inspector.
 
 **Upgrading from VidEO.** Reload the extension you already installed at `chrome://extensions`. Use the same unpacked folder to retain its ID, download history, HLS checkpoints, and native-helper registration. Chrome may ask you to approve the added image permissions. If you also use standalone ImageInspector, you can disable it once you switch. Chrome lets you assign the **Alt+Shift+I** shortcut to FrameHarbor at `chrome://extensions/shortcuts`.
 
 ## Find and save images
 
 - **Images** lists up to 80 images per accessible frame with previews and available dimensions. It recognizes responsive images, CSS backgrounds, SVG image references, and video posters. It can find images below the fold once the page has loaded them. **Videos** finds the movie when you want the footage behind a poster.
-- **Save as → Original** preserves the source bytes, including animated GIFs. When you download, FrameHarbor checks declared alternatives and higher-resolution hints. It measures candidates before choosing a larger image. Use **Inspect on page** to compare and select a specific source. The right-click **Save original image with FrameHarbor** command saves the image URL you clicked.
+- Use the quality menu on an image to select a specific rendition. Responsive sources, linked originals, and matching resize URLs in the same frame can share one row. **Check sizes** measures the candidates and checks for a larger original. A **w** or **x** label is the page’s width or density descriptor. Measured dimensions appear as width × height.
+- **Best available** checks for the largest source when you download. Selecting a specific rendition uses that source for both **Original** and conversion. **Original** preserves its bytes, including animated GIFs. The right-click **Save original image with FrameHarbor** command saves the image URL you clicked.
 - Choose WebP, PNG, JPG, BMP, or ICO to convert locally. AVIF appears when Chrome can encode it. Conversion saves a still image. Images go to the **FrameHarbor** subfolder of your Chrome downloads folder.
 - **Alt+Shift+I** or the page context menu toggles the in-page inspector. Hover over an image and click to see its sources. Press **Esc** to close the inspector across the tab. A video watch continues to count discoveries while you inspect images.
 - To inspect a local file, enable **Allow access to file URLs** in FrameHarbor’s extension details. Filter **Downloads** by **Images** or **Videos** to find a saved file or reopen its source.
 
 ## Choose a player
 
-For a player that loads media on demand, select **Play & scan**. FrameHarbor tries one visible play control or video in an accessible frame and scans again. Some sites require you to press Play on the page yourself.
+In **Videos**, choose **Select element**, hover over a player, then click to pin its details on the page. The panel shows the player’s available resolution, duration, and declared sources. Choose a file and **Download** to save it directly, or **Download options** to open that player’s toolbar results for stream qualities and yt-dlp. Embedded players work in their own frames.
+
+Open **Player tools** for the quick picker and playback controls. **Play & scan** tries one visible play control or video in an accessible frame and scans again. Some sites require you to press Play on the page yourself.
 
 - On pages with multiple videos, select **Pick a video**, hover over the player, and click its outline. FrameHarbor reopens immediately and shows that player's results first. When Chrome cannot open the toolbar popup, the same results appear in a small extension window. Press **Esc** while picking to cancel. **Play & scan this player** requests playback from that player. **Clear selection** restores the page-wide ranking.
 - **Watch while I press Play** closes the popup so you can operate the site yourself. The toolbar badge shows an ellipsis while waiting and a count as it discovers new media URLs in that tab. Reopen FrameHarbor to see the marked results or select **Stop watching**. Navigating away or closing the tab ends the watch.

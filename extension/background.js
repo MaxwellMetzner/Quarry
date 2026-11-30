@@ -5,6 +5,7 @@ import { installInFrames, runInFrames as inject } from "./frames.js";
 import { registerImageActions, setImageMode } from "./images/actions.js";
 import { lockKey } from "./sessions.js";
 import { startPicker } from "./picker.js";
+import { inspectedVideo } from "./video-inspector.js";
 import { watchFrame } from "./watch.js";
 
 // The first release kept unopened extractor/quality previews in download history.
@@ -33,7 +34,7 @@ function update(tabId, action) {
     if (next === undefined) return;
     if (next === null) await chrome.storage.session.remove(key);
     else await chrome.storage.session.set({ [key]: next });
-    const badge = s => s?.watch ? String(s.watch.found.length || "…") : s?.imageMode ? "IMG" : "";
+    const badge = s => s?.watch ? String(s.watch.found.length || "…") : s?.imageMode ? "IMG" : s?.picker?.mode === "inspect" ? "VID" : "";
     if (badge(next) !== badge(old)) {
       await chrome.action.setBadgeText({ tabId, text: badge(next) }).catch(() => {});
     }
@@ -63,6 +64,7 @@ async function toggleImages(tab) {
     const token = s.imageMode ? null : crypto.randomUUID();
     if (token && s.picker) await inject(tab.id, endPicker);
     await setImageMode(tab.id, token);
+    await chrome.storage.local.set({ mediaView: "images" });
     return { ...s, imageMode: token, picker: null, view: "images" };
   });
 }
@@ -125,12 +127,17 @@ chrome.tabs.onRemoved.addListener(id => update(id, () => null));
 chrome.runtime.onMessage.addListener((m, sender, respond) => {
   const popup = sender.url?.split("#")[0] === popupUrl;
   const fromPage = sender.tab?.id >= 0 && sender.documentId && /^(https?|file):/.test(sender.url);
-  if (!(popup && ["pick", "clearPick", "probe", "armWatch", "stopWatch", "inspect", "syncLookup", "setView", "toggleImages"].includes(m.action)) &&
-      !(fromPage && ["finishPick", "watchedSource", "imageInspectorClosed"].includes(m.action))) return;
+  if (!(popup && ["pick", "toggleVideoInspector", "clearPick", "probe", "armWatch", "stopWatch", "inspect", "syncLookup", "setView", "toggleImages"].includes(m.action)) &&
+      !(fromPage && ["finishPick", "watchedSource", "imageInspectorClosed", "inspectVideoSources", "saveInspectedVideo"].includes(m.action))) return;
   const tabId = popup ? m.tabId : sender.tab.id;
   (async () => {
+    if (m.action === "inspectVideoSources" || m.action === "saveInspectedVideo") {
+      respond({ ok: true, ...await inspectedVideo(m, sender) });
+      return;
+    }
     if (m.action === "toggleImages") await toggleImages(await chrome.tabs.get(tabId));
     else if (m.action === "setView" && ["images", "videos"].includes(m.view)) {
+      await chrome.storage.local.set({ mediaView: m.view });
       await update(tabId, async s => {
         if (m.view === "videos" && s.imageMode) {
           await setImageMode(tabId, null);
@@ -150,29 +157,40 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
       });
     } else if (m.action === "inspect") await lookupPlayer(m, update);
     else if (m.action === "syncLookup") await syncLookup(tabId, update);
-    else if (m.action === "pick" || m.action === "armWatch") {
-      const token = crypto.randomUUID(), picking = m.action === "pick";
+    else if (["pick", "toggleVideoInspector", "armWatch"].includes(m.action)) {
+      const token = crypto.randomUUID(), picking = m.action !== "armWatch";
+      const picker = { token, mode: m.action === "toggleVideoInspector" ? "inspect" : "quick" };
       await update(tabId, async s => {
+        if (m.action === "toggleVideoInspector" && s.picker?.mode === "inspect") {
+          await inject(tabId, endPicker);
+          return { ...s, picker: null };
+        }
         try {
           if (picking && s.imageMode) await setImageMode(tabId, null);
-          await installMode(tabId, picking ? startPicker : watchFrame, token);
+          await installMode(tabId, picking ? startPicker : watchFrame, picking ? picker : token);
         }
         catch (error) {
           await inject(tabId, picking ? endPicker : endWatch).catch(() => {});
           throw error;
         }
-        if (picking) return { ...s, picker: token, imageMode: null, view: "videos" };
+        if (picking) {
+          await chrome.storage.local.set({ mediaView: "videos" });
+          return { ...s, picker, imageMode: null, view: "videos" };
+        }
         const baseline = [...new Set([...(s.rows || []).map(r => r.url), ...m.baseline])].slice(-500);
         return { ...s, watch: { token, found: [], baseline } };
       });
     } else if (m.action === "finishPick") {
       const saved = await update(tabId, async s => {
-        if (s.picker !== m.token) return;
+        if (!s.picker || (s.picker.token || s.picker) !== m.token) return;
         await inject(tabId, endPicker).catch(() => {});
         const selected = m.playerId ? { playerId: m.playerId, documentId: sender.documentId, frameId: sender.frameId, title: m.title } : s.selected;
         return { ...s, picker: null, selected, view: "videos", probe: null, lookup: m.playerId ? null : s.lookup };
       });
-      if (saved && m.playerId) await showPickedPlayer(tabId);
+      if (saved && m.playerId) {
+        await chrome.storage.local.set({ mediaView: "videos" });
+        await showPickedPlayer(tabId);
+      }
     } else if (m.action === "clearPick") {
       await update(tabId, async s => {
         await inject(tabId, endPicker).catch(() => {});

@@ -37,6 +37,11 @@ export function safeName(title) {
   return name || "Video";
 }
 
+export function videoFilename(item, title) {
+  const name = safeName(title), ext = fileExtension(item);
+  return ext && !name.toLowerCase().endsWith("." + ext) ? name + "." + ext : name;
+}
+
 export function formatBytes(n) {
   if (!(n > 0)) return "";
   if (n < 1024) return Math.round(n) + " B";
