@@ -578,6 +578,12 @@ try {
   const gallery = mixed.frameLocator("iframe");
   const framedPhoto = gallery.getByAltText("Framed photo", { exact: true }).first();
   const galleryOrigin = origin.replace("127.0.0.1", "localhost");
+  const galleryLog = await context.newCDPSession(mixed.frame({ url: galleryOrigin + "/gallery" }));
+  const autofocusWarnings = [];
+  galleryLog.on("Log.entryAdded", ({ entry }) => {
+    if (/blocked autofocusing/i.test(entry.text)) autofocusWarnings.push(entry.text);
+  });
+  await galleryLog.send("Log.enable");
   const largerUrl = galleryOrigin + "/full.png?picker";
   let releaseLarger;
   const largerReady = new Promise(resolve => { releaseLarger = resolve; });
@@ -614,6 +620,9 @@ try {
   await enlarge.focus();
   await mixed.keyboard.press("Enter");
   await viewer.waitFor();
+  assert.deepEqual(autofocusWarnings, []);
+  assert.ok(await viewer.getByRole("button", { name: "Close preview" }).evaluate(button => button.matches(":focus")));
+  await galleryLog.detach();
   await poll(() => viewer.locator("img").evaluate((img, url) => img.src === url && img.naturalWidth === 80, smallUrl), "selected rendition in the viewer");
   const openImage = viewer.getByRole("link", { name: "Open image in new tab" });
   const [imageTab] = await Promise.all([context.waitForEvent("page"), openImage.click()]);

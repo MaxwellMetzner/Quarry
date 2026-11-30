@@ -630,7 +630,7 @@
       <header class="ii-panel-header">
         <span class="ii-panel-title" id="ii-viewer-title">Image preview</span>
         <a target="_blank" rel="noopener" aria-label="Open image in new tab" hidden>New tab ↗</a>
-        <button type="button" data-action="close-preview" aria-label="Close preview" autofocus>Close</button>
+        <button type="button" data-action="close-preview" aria-label="Close preview">Close</button>
       </header>
       <img alt="">
       <p role="status" hidden>This source could not be previewed.</p>
@@ -1342,6 +1342,8 @@
     parts.viewerImage.referrerPolicy = selection.element.referrerPolicy || "";
     parts.viewerImage.src = candidate.url;
     parts.viewer.showModal();
+    // The autofocus attribute would request focus when the inspector mounts in each frame.
+    parts.viewer.querySelector('[data-action="close-preview"]').focus({ preventScroll: true });
   }
 
   function closePreview() {
