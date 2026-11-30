@@ -1,8 +1,12 @@
 // This function runs in an isolated world. Discover across frames, then activate exactly one target.
 export async function playbackTarget(selected, playerId) {
   const targets = [];
-  for (const root of vidEoPlayers.roots()) {
-    for (const el of root.querySelectorAll('video, button, [role="button"], input[type="button"]')) {
+  const controls = 'video, button, [role="button"], input[type="button"]';
+  const picked = playerId && vidEoPlayers.pickedPlayer(playerId);
+  const roots = playerId ? (picked ? [picked] : []) : vidEoPlayers.roots();
+  for (const root of roots) {
+    const elements = root.querySelectorAll(controls);
+    for (const el of picked ? [picked, ...elements] : elements) {
       const rect = el.getBoundingClientRect();
       const left = Math.max(0, rect.left), top = Math.max(0, rect.top);
       const right = Math.min(innerWidth, rect.right), bottom = Math.min(innerHeight, rect.bottom);
@@ -15,7 +19,7 @@ export async function playbackTarget(selected, playerId) {
         if (!vidEoPlayers.isPlay(el)) continue;
         label = el.getAttribute("aria-label") || el.title || el.textContent;
         if (el.parentElement?.querySelector("audio") && !el.parentElement.querySelector("video")) continue;
-        const hit = root.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+        const hit = el.getRootNode().elementFromPoint((left + right) / 2, (top + bottom) / 2);
         if (!hit || !el.contains(hit)) continue;
         kind = "button";
       }

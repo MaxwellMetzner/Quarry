@@ -23,7 +23,7 @@
     enabled: false,
     hoverSelection: null,
     pinnedSelection: null,
-    pointer: { x: 0, y: 0 },
+    pointer: null,
     raf: 0,
     listenersAttached: false,
     scanResults: [],
@@ -222,9 +222,7 @@
       ensureHost();
       attachListeners();
       parts.toolbar.hidden = window !== window.top;
-      showToast("FrameHarbor Images enabled. Hover an image, then click to grab it.");
-      loadConversionFormats();
-      scheduleHoverUpdate();
+      if (window === window.top) showToast("Click an image to inspect it. Esc to close.");
     } else {
       closePreview();
       detachListeners();
@@ -232,6 +230,7 @@
       parts.hover.hidden = true;
       parts.panel.hidden = true;
       state.hoverSelection = null;
+      state.pointer = null;
       state.pinnedSelection = null;
       parts.panelBody.replaceChildren();
       host.remove();
@@ -296,12 +295,12 @@
       return;
     }
 
-    state.pointer.x = event.clientX;
-    state.pointer.y = event.clientY;
+    state.pointer = { x: event.clientX, y: event.clientY };
     scheduleHoverUpdate();
   }
 
   function onPointerLeave() {
+    state.pointer = null;
     parts.hover.hidden = true;
     state.hoverSelection = null;
   }
@@ -366,7 +365,10 @@
     }
 
     if (action === "scan") {
-      renderScanPanel();
+      const token = modeToken, previous = state.pinnedSelection;
+      ensureConversionFormats().then(() => {
+        if (modeToken === token && state.pinnedSelection === previous) renderScanPanel();
+      });
       return;
     }
 
@@ -427,7 +429,7 @@
   }
 
   function scheduleHoverUpdate() {
-    if (!state.enabled || state.raf) {
+    if (!state.enabled || !state.pointer || state.raf) {
       return;
     }
 
@@ -438,7 +440,7 @@
   }
 
   function updateHover() {
-    if (!state.enabled) {
+    if (!state.enabled || !state.pointer) {
       return;
     }
 
@@ -720,6 +722,7 @@
     parts.panel.hidden = false;
     renderSelectionPanel(selection);
     enrichSelection(selection);
+    ensureConversionFormats();
   }
 
   function renderSelectionPanel(selection) {
@@ -1531,6 +1534,11 @@
     return format === "original" ? "Save original" : "Convert & save";
   }
 
+  let formatsTask;
+  function ensureConversionFormats() {
+    return formatsTask ??= loadConversionFormats();
+  }
+
   async function loadConversionFormats() {
     try {
       const response = await sendMessage({ type: "IMAGE_INSPECTOR_GET_CONVERSION_FORMATS" });
@@ -1543,6 +1551,7 @@
         renderSelectionPanel(state.pinnedSelection);
       }
     } catch (_error) {
+      formatsTask = null;
       state.conversionFormats = [...DEFAULT_CONVERSION_FORMATS];
     }
   }

@@ -57,7 +57,7 @@ export function startPicker(settings, css) {
   };
   globalThis.vidEoEndPick = end;
   function finish(player) {
-    const playerId = player?.isConnected ? vidEoPlayers.id(player) : null;
+    const playerId = player?.isConnected ? vidEoPlayers.rememberPick(player) : null;
     const title = titleOf(player);
     end();
     chrome.runtime.sendMessage({ action: "finishPick", token, playerId, title }).catch(() => {});

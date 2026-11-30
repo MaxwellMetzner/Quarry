@@ -83,7 +83,6 @@ export async function scanImages(tab) {
   const status = $("image-status"), list = $("image-results");
   list.replaceChildren();
   $("image-notice").hidden = true;
-  $("select-element").disabled = true;
   $("rescan").disabled = true;
   status.textContent = "Scanning for images…";
   try {
@@ -92,13 +91,13 @@ export async function scanImages(tab) {
       throw new Error("Enable Allow access to file URLs in FrameHarbor’s Chrome extension details, then scan again.");
     }
     const ids = await installInFrames(tab.id, "images/inspector.js");
+    if (current !== generation) return;
     const frames = await runInFrames(tab.id, () => window.frameHarborImages.scanForToolbar(), [], ids);
     if (current !== generation) return;
     const rows = frames.flatMap(f => (f.result || []).map(row => ({ ...row, documentId: f.documentId })))
       .sort((a, b) => b.area - a.area);
     status.textContent = rows.length ? rows.length + (rows.length === 1 ? " image found" : " images found") : "No images found on this page.";
     list.replaceChildren(...rows.map(row => imageRow(tab.id, row)));
-    $("select-element").disabled = false;
     const result = await chrome.runtime.sendMessage({ type: "IMAGE_INSPECTOR_GET_CONVERSION_FORMATS" });
     if (current !== generation || !result?.formats) return;
     const format = $("image-format"), previous = format.value;

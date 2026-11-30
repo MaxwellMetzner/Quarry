@@ -60,9 +60,10 @@ const endPicker = () => globalThis.vidEoEndPick?.();
 const endWatch = () => globalThis.vidEoStopWatch?.();
 const popupUrl = chrome.runtime.getURL("popup.html");
 
-async function toggleImages(tab) {
+async function toggleImages(tab, enabled) {
   if (!/^(https?|file):/.test(tab.url)) throw new Error("Open a website or local image page to inspect.");
   return update(tab.id, async s => {
+    if (enabled === !!s.imageMode) return;
     const token = s.imageMode ? null : crypto.randomUUID();
     if (token && s.picker) await inject(tab.id, endPicker);
     await setImageMode(tab.id, token);
@@ -137,7 +138,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
       respond({ ok: true, ...await inspectedVideo(m, sender) });
       return;
     }
-    if (m.action === "toggleImages") await toggleImages(await chrome.tabs.get(tabId));
+    if (m.action === "toggleImages") await toggleImages(await chrome.tabs.get(tabId), m.enabled);
     else if (m.action === "setView" && ["images", "videos"].includes(m.view)) {
       await chrome.storage.local.set({ mediaView: m.view });
       await update(tabId, async s => {
@@ -163,9 +164,14 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
       const token = crypto.randomUUID(), picking = m.action !== "armWatch";
       const picker = { token, mode: m.action === "toggleVideoInspector" ? "inspect" : "quick" };
       await update(tabId, async s => {
-        if (m.action === "toggleVideoInspector" && s.picker?.mode === "inspect") {
-          await inject(tabId, endPicker);
-          return { ...s, picker: null };
+        if (m.action === "toggleVideoInspector") {
+          const inspecting = s.picker?.mode === "inspect";
+          if (m.enabled === false || (m.enabled === undefined && inspecting)) {
+            if (!s.picker) return;
+            await inject(tabId, endPicker);
+            return { ...s, picker: null };
+          }
+          if (inspecting) return;
         }
         try {
           if (picking && s.imageMode) await setImageMode(tabId, null);

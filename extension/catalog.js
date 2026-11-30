@@ -163,7 +163,7 @@ export function rankedCandidates(rows) {
   return [...merged.values()].sort(compareCandidates);
 }
 
-export function associateStreams(rows, selected, probe) {
+export function associateStreams(rows, selected, probe, wholePage = true) {
   const items = rows.map(item => ({ ...item }));
   const selectedFrame = item => selected && item.documentId === selected.documentId;
   const recent = item => selectedFrame(item) && probe?.playerId === selected.playerId &&
@@ -174,6 +174,8 @@ export function associateStreams(rows, selected, probe) {
     if (selectedFrame(item) && item.playerId === selected.playerId) item.match = "selected";
     else if (possible.includes(item)) item.match = "possible";
   }
+  // Inferring a blob-to-manifest match requires knowing which other players share the frame.
+  if (!wholePage) return items;
   const hidden = new Set();
   for (const player of items.filter(i => i.kind === "stream" && i.url.startsWith("blob:"))) {
     const peers = items.filter(i => i.documentId === player.documentId);

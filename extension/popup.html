@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>FrameHarbor · Page scan</title><link rel="stylesheet" href="ui.css">
+  <title>FrameHarbor · Select media</title><link rel="stylesheet" href="ui.css">
 </head>
 <body class="popup">
   <header><span class="brand"><i aria-hidden="true"></i>FrameHarbor</span><span id="site"></span></header>
@@ -16,15 +16,15 @@
     </div>
   </div>
   <main>
-    <div class="heading"><h1 id="media-heading">Page videos</h1></div>
+    <div class="heading"><h1 id="media-heading">Select a video</h1><button class="text-button" id="stop-inspector" hidden>Close inspector</button></div>
     <section id="video-panel" aria-label="Videos">
+    <p id="status" class="scan-status" role="status"></p>
     <details class="player-tools" id="tools" hidden><summary>Player tools</summary><div class="scan-actions">
       <button id="pick" class="quiet">Pick a video</button>
       <button id="watch" class="quiet">Watch while I press Play</button>
       <button id="play" class="quiet" hidden>Play &amp; scan</button></div></details>
     <button id="clear" class="text-button" hidden>Clear selection</button>
     <p id="selection" hidden></p>
-    <p id="status" class="scan-status" role="status">Scanning this page…</p>
     <div id="results" class="media-results"></div>
     <p id="notice" class="scan-notice surface" role="status" hidden></p>
     <button id="cookie-retry" class="quiet" hidden></button>
@@ -37,7 +37,7 @@
       <code>python -m pip install -U yt-dlp</code><code id="install"></code></div>
     </section>
     <section id="image-panel" aria-label="Images" hidden>
-      <label class="scan-setting">Save as <select id="image-format"><option value="original">Original</option></select></label>
+      <label class="scan-setting" id="image-settings" hidden>Save as <select id="image-format"><option value="original">Original</option></select></label>
       <p id="image-status" class="scan-status" role="status"></p>
       <div id="image-results" class="media-results"></div>
       <p id="image-notice" class="scan-notice surface" role="status" hidden></p>

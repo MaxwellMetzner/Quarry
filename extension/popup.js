@@ -11,9 +11,11 @@ import { resetImageScan, scanImages } from "./images/popup.js";
 
 const $ = id => document.getElementById(id);
 const sourceTabId = Number(location.hash.match(/^#tab=(\d+)$/)?.[1]);
+const detached = Number.isInteger(sourceTabId);
 let tab, scanning, pageState = {}, browserItems = [], hashes = new Map(), preferences = {};
 let view = "videos";
 let inspectorState = {};
+let viewRevision = 0, scopedResults = false, idle = false;
 const choices = new Map();
 const optionId = item => JSON.stringify([item.kind, item.url, item.variantUrl, item.audioUrls, item.bitrate, item.videoFormatId]);
 const labels = { hls: "HLS", dash: "DASH", blob: "Blob", stream: "Player", file: "Video file", native: "yt-dlp" };
@@ -66,7 +68,7 @@ async function download(item, qualityChosen) {
 }
 
 function render() {
-  const groups = groupCandidates(associateStreams(rankedCandidates(browserItems), pageState.selected, pageState.probe));
+  const groups = groupCandidates(associateStreams(rankedCandidates(browserItems), pageState.selected, pageState.probe, !scopedResults));
   addHelperFormats(groups, pageState.lookup, hashes, preferences);
   for (const g of groups) g.active = g.options.find(o => optionId(o) === choices.get(g.key)) || g.options[0];
   groups.sort((a, b) => compareCandidates(a.active, b.active, preferences.audio));
@@ -76,7 +78,8 @@ function render() {
   const expanded = new Set([...$("results").querySelectorAll("details[open]")].map(el => el.closest("article").dataset.source));
   $("results").replaceChildren();
   $("status").textContent = groups.length ? groups.length + (groups.length === 1 ? " result found" : " results found") :
-    "No video found yet. Open Player tools and choose Play & scan to load the player.";
+    scopedResults ? "No source loaded for this player. Try Play & scan this player or choose Scan page." :
+      "No video found yet. Open Player tools and choose Play & scan to load the player.";
   if (pageState.selected && groups.length && !best) {
     $("status").textContent += " · No clear download for the picked player. Try Play & scan this player.";
   }
@@ -169,10 +172,12 @@ function render() {
   }
 }
 
-async function scan() {
+async function scan(selected = null) {
   scanning?.abort();
   const controller = new AbortController();
   scanning = controller;
+  scopedResults = !!selected;
+  idle = false;
   const indexed = new Map();
   hashes = indexed;
   $("cookie-retry").hidden = true;
@@ -180,12 +185,10 @@ async function scan() {
   $("extractor").disabled = false;
   $("setup").hidden = true;
   $("rescan").disabled = true;
-  $("select-element").disabled = true;
-  $("status").textContent = "Scanning this page…";
+  $("media-heading").textContent = selected ? "Selected player" : "Page videos";
+  $("status").textContent = selected ? "Reading the selected player…" : "Scanning this page…";
   $("notice").hidden = true;
   try {
-    tab = Number.isInteger(sourceTabId) ? await chrome.tabs.get(sourceTabId) :
-      (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
     if (!tab || !/^https?:\/\//.test(tab.url || "")) throw new Error("Open a website with a video to scan it.");
     if (controller.signal.aborted) return;
     $("select-element").disabled = false;
@@ -193,24 +196,20 @@ async function scan() {
     $("extractor").hidden = false;
     $("play").hidden = false;
     await mode("syncLookup");
-    preferences = (await chrome.storage.local.get("trackPreferences")).trackPreferences || {};
-    const result = await scanTab(tab.id);
-    await indexSources(result.items, indexed);
     if (controller.signal.aborted) return;
+    const result = await scanTab(tab.id, { selected, signal: controller.signal });
+    if (controller.signal.aborted) return;
+    await indexSources(result.items, indexed);
     const key = "tab:" + tab.id;
     const latest = (await chrome.storage.session.get(key))[key];
     if (controller.signal.aborted) return;
     pageState = { ...result.state, lookup: latest?.lookup };
     showLookup();
-    $("tools").hidden = false;
-    $("clear").hidden = !pageState.selected;
-    $("selection").hidden = !pageState.selected;
-    $("selection").textContent = pageState.selected ? "Picked player · " + pageState.selected.title : "";
-    $("play").textContent = pageState.selected ? "Play & scan this player" : "Play & scan";
-    $("watch").textContent = pageState.watch ? "Stop watching (" + pageState.watch.found.length + " found)" : "Watch while I press Play";
+    showVideoTools();
     browserItems = result.items;
     render();
     const items = await enrichCandidates(browserItems, controller.signal);
+    if (controller.signal.aborted) return;
     await indexSources(items, indexed);
     if (!controller.signal.aborted) { browserItems = items; render(); }
   } catch (error) {
@@ -232,29 +231,68 @@ function pageAction(id, run) {
   };
 }
 pageAction("pick", async () => { await mode("pick"); window.close(); });
-pageAction("select-element", async () => { await mode(view === "images" ? "toggleImages" : "toggleVideoInspector"); window.close(); });
-pageAction("clear", async () => { await mode("clearPick"); await scan(); });
-pageAction("watch", async () => {
-  if (pageState.watch) { await mode("stopWatch"); await scan(); }
-  else { await mode("armWatch", { baseline: browserItems.flatMap(i => [i.url, ...(i.variants || []).map(v => v.url)]) }); window.close(); }
+function setInspector(enabled, media = view) {
+  return mode(media === "images" ? "toggleImages" : "toggleVideoInspector", { enabled });
+}
+pageAction("select-element", async () => {
+  await setInspector(true);
+  if (detached) {
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+  }
+  window.close();
 });
-$("rescan").addEventListener("click", () => view === "images" ? scanImages(tab) : scan());
+pageAction("stop-inspector", () => setInspector(false));
+pageAction("clear", () => mode("clearPick"));
+pageAction("watch", async () => {
+  if (pageState.watch) {
+    await mode("stopWatch");
+    pageState.watch = null;
+    showVideoTools();
+    if (!idle) render();
+  } else {
+    await setInspector(false);
+    await mode("armWatch", { baseline: browserItems.flatMap(i => [i.url, ...(i.variants || []).map(v => v.url)]) });
+    window.close();
+  }
+});
+$("rescan").onclick = async () => {
+  const revision = viewRevision;
+  $("rescan").disabled = true;
+  try {
+    await setInspector(false);
+    if (revision !== viewRevision) return;
+    if (view === "images") {
+      idle = false;
+      $("media-heading").textContent = "Page images";
+      $("image-settings").hidden = false;
+      await scanImages(tab);
+    } else await scan();
+  } catch (error) {
+    if (revision === viewRevision) { notify(error.message); $("rescan").disabled = false; }
+  }
+};
 $("play").addEventListener("click", async () => {
   const targetTab = tab.id;
+  const revision = viewRevision, selected = pageState.selected;
   $("play").disabled = true;
   $("rescan").disabled = true;
   try {
+    await setInspector(false);
+    if (revision !== viewRevision) return;
     notify("Requesting playback and watching for media…");
-    if (pageState.selected) await mode("probe");
-    const result = await requestPlayback(targetTab, pageState.selected);
+    if (selected) await mode("probe");
+    if (revision !== viewRevision) return;
+    const result = await requestPlayback(targetTab, selected);
+    if (revision !== viewRevision) return;
     if (result !== "playing" && result !== "requested") {
       notify("Press Play on the page, then select Scan page. This player needs a manual click.");
       return;
     }
-    await scan();
-    notify("Rescanned after requesting playback. If the player is still loading, scan again once it starts.");
-  } catch (error) { notify(error.message); }
-  finally { $("play").disabled = false; if (view === "videos") $("rescan").disabled = false; }
+    await scan(selected);
+    if (revision === viewRevision) notify("Rescanned after requesting playback. If the player is still loading, scan again once it starts.");
+  } catch (error) { if (revision === viewRevision) notify(error.message); }
+  finally { if (revision === viewRevision) $("play").disabled = $("rescan").disabled = false; }
 });
 function remember(changes) {
   preferences = { ...preferences, ...changes };
@@ -286,24 +324,32 @@ function showLookup() {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "session" || !tab) return;
   const change = changes["tab:" + tab.id];
-  if (change) { inspectorState = change.newValue || {}; showInspectorState(); }
-  if (view === "images") {
-    if (change && change.oldValue?.page !== change.newValue?.page) {
-      chrome.tabs.get(tab.id).then(current => { tab = current; if (view === "images") scanImages(tab); }).catch(() => {});
-    }
+  if (!change) return;
+  inspectorState = change.newValue || {};
+  if (change.oldValue?.imageMode !== inspectorState.imageMode || change.oldValue?.picker?.token !== inspectorState.picker?.token) {
+    showInspectorState();
+  }
+  if (inspectorState.page && inspectorState.page !== tab.url && inspectorState.page !== change.oldValue?.page) {
+    chrome.tabs.get(tab.id).then(current => { tab = current; return showView(view, false, false); }).catch(e => notify(e.message));
     return;
   }
-  if (change && (change.oldValue?.page !== change.newValue?.page ||
-      change.oldValue?.selected?.documentId !== change.newValue?.selected?.documentId ||
-      change.oldValue?.selected?.playerId !== change.newValue?.selected?.playerId)) {
-    scan();
+  if (view !== "videos") return;
+  if (change.oldValue?.selected?.playerId !== inspectorState.selected?.playerId ||
+      change.oldValue?.selected?.documentId !== inspectorState.selected?.documentId) {
+    showView("videos", false, false).catch(e => notify(e.message));
     return;
   }
-  if (!change || (change.oldValue?.lookup?.id === change.newValue?.lookup?.id &&
-      change.oldValue?.lookup?.status === change.newValue?.lookup?.status)) return;
-  pageState.lookup = change.newValue?.lookup;
+  pageState.watch = inspectorState.watch;
+  if (change.oldValue?.watch?.found?.length !== pageState.watch?.found?.length) showVideoTools();
+  if (change.oldValue?.lookup?.id === inspectorState.lookup?.id &&
+      change.oldValue?.lookup?.status === inspectorState.lookup?.status) return;
+  pageState.lookup = inspectorState.lookup;
   showLookup();
-  render();
+  if (!idle || pageState.lookup?.status === "done") {
+    if (idle) $("media-heading").textContent = "Video download options";
+    idle = false;
+    render();
+  }
 });
 
 async function inspectSite(authenticated = false) {
@@ -317,7 +363,7 @@ async function inspectSite(authenticated = false) {
     const media = declared.find(i => ["hls", "dash"].includes(i.kind)) || declared[0];
     await mode("inspect", { page: tab.url, playerId: selected?.playerId || "", documentId: selected?.documentId || "",
       mediaUrl: media?.url, mediaHashes: declared.flatMap(i => [i.url, ...(i.variants || []).map(v => v.url)]).map(u => hashes.get(u)).filter(Boolean),
-      multiplePlayers: selected && browserItems.some(i => i.documentId === selected.documentId && i.playerId && i.playerId !== selected.playerId),
+      multiplePlayers: selected && (scopedResults || browserItems.some(i => i.documentId === selected.documentId && i.playerId && i.playerId !== selected.playerId)),
       ...(cookies && { retryId: lookup.id, cookies }) });
   } catch (error) { showLookup(); notify(error.message); }
   finally { $("extractor").disabled = pageState.lookup?.status === "running"; }
@@ -346,7 +392,8 @@ $("check-helper").onclick = async () => {
   } finally { $("check-helper").disabled = false; }
 };
 $("install").textContent = "python native/install.py " + chrome.runtime.id;
-if (Number.isInteger(sourceTabId)) {
+window.addEventListener("pagehide", () => { scanning?.abort(); resetImageScan(); });
+if (detached) {
   document.body.classList.add("detached");
   chrome.tabs.onRemoved.addListener(id => { if (id === sourceTabId) window.close(); });
   chrome.tabs.onUpdated.addListener((id, change) => {
@@ -354,33 +401,95 @@ if (Number.isInteger(sourceTabId)) {
   });
 }
 function showInspectorState() {
-  const active = view === "images" ? inspectorState.imageMode : inspectorState.picker?.mode === "inspect";
-  $("select-element").textContent = active ? "Close inspector" : "Select element";
+  const images = view === "images";
+  const active = images ? !!inspectorState.imageMode : !!inspectorState.picker;
+  $("stop-inspector").hidden = !active;
+  if (idle) {
+    const noun = images ? "an image" : "a video";
+    $(images ? "image-status" : "status").textContent = active
+      ? "Click " + noun + " on the page. Press Esc to finish."
+      : "Choose Select element to inspect " + noun + ", or Scan page to list all sources.";
+  }
 }
-async function showView(next, persist = true) {
+function showVideoTools() {
+  $("clear").hidden = $("selection").hidden = !pageState.selected;
+  $("selection").textContent = pageState.selected ? "Picked player · " + pageState.selected.title : "";
+  $("play").textContent = pageState.selected ? "Play & scan this player" : "Play & scan";
+  $("watch").textContent = pageState.watch ? "Stop watching (" + pageState.watch.found.length + " found)" : "Watch while I press Play";
+}
+async function showView(next, persist = true, arm = true) {
+  const revision = ++viewRevision;
+  scanning?.abort();
+  resetImageScan();
   view = next;
   const images = next === "images";
-  $("media-heading").textContent = images ? "Page images" : "Page videos";
-  showInspectorState();
+  const status = $(images ? "image-status" : "status");
+  idle = false;
+  scopedResults = false;
+  browserItems = [];
+  hashes = new Map();
+  $("results").replaceChildren();
+  $("image-results").replaceChildren();
+  $("image-settings").hidden = $("image-notice").hidden = $("notice").hidden = true;
+  $("cookie-retry").hidden = $("open-embed").hidden = $("setup").hidden = true;
+  $("select-element").disabled = $("rescan").disabled = true;
+  $("media-heading").textContent = images ? "Select an image" : "Select a video";
   $("images-view").setAttribute("aria-pressed", String(images));
   $("videos-view").setAttribute("aria-pressed", String(!images));
   $("video-panel").hidden = $("video-footer").hidden = images;
   $("image-panel").hidden = !images;
-  if (persist && tab) mode("setView", { view: next }).catch(e => notify(e.message));
-  if (images) {
-    scanning?.abort();
-    return scanImages(tab);
+  $("tools").hidden = $("extractor").hidden = $("play").hidden = true;
+  $("play").disabled = false;
+  status.textContent = "";
+  try {
+    if (persist) await mode("setView", { view: next });
+    if (revision !== viewRevision) return;
+    const local = tab?.url?.startsWith("file:");
+    if (local && images) {
+      if (!await chrome.extension.isAllowedFileSchemeAccess()) throw new Error("Enable Allow access to file URLs in FrameHarbor’s extension details to inspect this file.");
+    } else if (!/^https?:/.test(tab?.url || "")) {
+      throw new Error(local ? "Choose Images to inspect local files." : "Open a website to select media or scan a page.");
+    }
+    if (revision !== viewRevision) return;
+    pageState = { ...inspectorState };
+    $("tools").hidden = $("extractor").hidden = $("play").hidden = images;
+    const resumeVideo = !images && !persist && !pageState.picker;
+    if (!images) {
+      showVideoTools();
+      showLookup();
+      if (resumeVideo && pageState.selected) { await scan(pageState.selected); return; }
+      if (resumeVideo && pageState.lookup) {
+        $("media-heading").textContent = "Video download options";
+        await mode("syncLookup");
+        if (revision !== viewRevision) return;
+        if (pageState.lookup?.status === "done") render();
+      }
+    }
+    idle = !resumeVideo || !pageState.lookup;
+    if (arm && !detached && idle && (images || (!pageState.watch && !pageState.picker))) {
+      await setInspector(true, next);
+    }
+    if (revision !== viewRevision) return;
+    showInspectorState();
+    $("select-element").disabled = $("rescan").disabled = false;
+  } catch (error) {
+    if (revision === viewRevision) {
+      idle = false;
+      status.textContent = error.message;
+      showInspectorState();
+      // Full-page scanning is still available if this particular inspector failed to start.
+      if (/^https?:/.test(tab?.url || "")) $("select-element").disabled = $("rescan").disabled = false;
+    }
   }
-  resetImageScan();
-  return scan();
 }
-$("videos-view").onclick = () => showView("videos");
-$("images-view").onclick = () => showView("images");
+$("videos-view").onclick = () => { if (view !== "videos") showView("videos"); };
+$("images-view").onclick = () => { if (view !== "images") showView("images"); };
 async function openPopup() {
-  tab = Number.isInteger(sourceTabId) ? await chrome.tabs.get(sourceTabId) :
+  tab = detached ? await chrome.tabs.get(sourceTabId) :
     (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   const key = "tab:" + tab?.id;
-  const [session, prefs] = await Promise.all([chrome.storage.session.get(key), chrome.storage.local.get("mediaView")]);
+  const [session, prefs] = await Promise.all([chrome.storage.session.get(key), chrome.storage.local.get(["mediaView", "trackPreferences"])]);
+  preferences = prefs.trackPreferences || {};
   const state = session[key];
   $("site").textContent = tab?.url ? new URL(tab.url).hostname || (tab.url.startsWith("file:") ? "Local file" : "") : "";
   inspectorState = state || {};

@@ -1,6 +1,7 @@
 // Shared by isolated-world injections in this document. Element IDs never enter the page DOM.
 globalThis.vidEoPlayers ??= (() => {
   const ids = new WeakMap();
+  let picked;
   let nextId = 0;
   const container = '[data-player],.video-js,.jwplayer,[class*="video-player" i],[class*="videoplayer" i],[class~="player" i]';
   function roots() {
@@ -71,6 +72,14 @@ globalThis.vidEoPlayers ??= (() => {
     }
     return rows;
   }
-  return { roots, isPlay, id, hit, sources };
+  function rememberPick(player) {
+    picked = new WeakRef(player);
+    return id(player);
+  }
+  function pickedPlayer(playerId) {
+    const el = picked?.deref();
+    return el?.isConnected && id(el) === playerId ? el : null;
+  }
+  return { roots, isPlay, id, hit, sources, rememberPick, pickedPlayer };
 })();
 void 0;

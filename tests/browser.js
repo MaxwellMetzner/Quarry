@@ -108,6 +108,11 @@ async function attachToolbar(page) {
   };
 }
 
+async function scanPage(popup) {
+  await poll(() => popup("document.getElementById('rescan')?.disabled === false"), "manual scan available");
+  await popup("document.getElementById('rescan').click();true");
+}
+
 async function verifySaved(transfer, filename, expected) {
   // Substitute only the operating-system picker with a real browser file handle.
   await transfer.evaluate(name => {
@@ -217,6 +222,10 @@ try {
   await page.goto(scannedPage);
   await page.waitForFunction(() => document.querySelector("#local").videoWidth > 0);
   let popup = await toolbar(page, worker);
+  await page.locator('[data-frameharbor-picker="inspect"]').waitFor({ state: "attached" });
+  assert.equal(await popup("document.querySelectorAll('#results article').length"), 0);
+  assert.ok(!requests.includes("/fragment.m3u8"), "opening the toolbar does not fetch linked manifests");
+  await scanPage(popup);
   await poll(() => popup('document.querySelector("#status")?.textContent.includes("found") && !document.querySelector("#rescan").disabled'), "page scan");
   const listing = await popup("document.getElementById('results').innerText");
   assert.match(listing, /Recommended/i); assert.match(listing, /Feature film/);
@@ -245,6 +254,8 @@ try {
   await poll(() => popup("document.getElementById('helper-report').textContent.includes('Install FFmpeg')"), "targeted FFmpeg setup fix");
   assert.match(await popup("document.getElementById('helper-report').textContent"), /fixture-version.*ffprobe available/);
   assert.match(await summary("Helper result"), /1080p.*1:00:04.*≈/);
+  await scanPage(popup);
+  await poll(() => popup("document.getElementById('results').innerText.includes('Blob copy')"), "explicit scan alongside a saved lookup");
   assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(k => k.startsWith("job:")).length), 0);
   const click = name => popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent===" +
     JSON.stringify(name) + ").querySelector('button').click(); true");
@@ -267,6 +278,7 @@ try {
   await poll(() => worker.evaluate(async () => (await chrome.downloads.search({state:"complete"})).some(d => d.url.endsWith("/large.mp4"))), "resumed direct file");
   console.log("Passed toolbar scan, recommendation, local blob download and Chrome pause/resume");
   popup = await toolbar(page, worker);
+  await scanPage(popup);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "second scan");
   const transferOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await click("HLS film");
@@ -303,6 +315,7 @@ try {
   console.log("Passed source links, HLS restart, rejected changed content, signed link renewal and byte-for-byte assembly");
   const mediaPage = await context.newPage(); await mediaPage.goto(origin);
   popup = await toolbar(mediaPage, worker);
+  await scanPage(popup);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "fMP4 scan");
   const fragmentOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await click("Fragmented film");
@@ -318,6 +331,7 @@ try {
   const badge = () => worker.evaluate(tabId => chrome.action.getBadgeText({ tabId }), tabId);
   async function scanPlayers() {
     popup = await toolbar(players, worker);
+    await scanPage(popup);
     await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "player scan");
   }
   async function readPickedResults() {
@@ -341,11 +355,14 @@ try {
   await popup("document.getElementById('pick').click();true");
   await poll(async () => (await state())?.picker && await popupClosed(), "second picker");
   // Click the containing player element itself, to the right of its video and controls.
+  const otherPlaylistReads = requests.filter(name => name === "/qualities.m3u8").length;
   await players.locator('div[data-player][aria-label="My film"]').click({ position: { x: 520, y: 12 } });
   await poll(async () => (await state())?.selected, "chosen player");
   assert.ok(!await players.evaluate(() => window.chosenPlayed || window.otherPlayed));
   await readPickedResults();
   assert.equal(await popup("document.querySelector('article.best h2').textContent"), "My film");
+  assert.doesNotMatch(await popup("document.getElementById('results').innerText"), /Unrelated player|Stream qualities/);
+  assert.equal(requests.filter(name => name === "/qualities.m3u8").length, otherPlaylistReads, "the pick skips unrelated playlist probes");
   assert.match(await popup("document.querySelector('article.best .reason').textContent"), /player you picked/);
   await mockLookup(worker, { byUrl: { [players.url()]: { type: "video", title: "Other film on the page", videoId: "other" } },
     video: { type: "video", title: "My film", videoId: "chosen", formatId: "direct" } });
@@ -454,6 +471,12 @@ try {
   const resultThemes = await controlThemes(fallback, fallback.locator("article.best .quality-choice"));
   assert.deepEqual(resultThemes, inspectorThemes);
   assert.equal(await fallback.locator("article.best h2").textContent(), "My film");
+  await embed.locator('[data-player][aria-label="My film"]').evaluate(player => player.remove());
+  await fallback.reload();
+  await fallback.waitForFunction(() => document.getElementById("status").textContent.includes("left the page"));
+  assert.equal(await fallback.locator("#results article").count(), 0);
+  await fallback.getByRole("button", { name: "Scan page" }).click();
+  await fallback.getByRole("heading", { name: "Unrelated player" }).waitFor();
   await fallback.getByRole("button", { name: "Clear selection" }).click();
   await poll(async () => !(await state())?.selected, "results window controls the source tab");
   const fallbackClosed = fallback.waitForEvent("close");
@@ -462,6 +485,7 @@ try {
   console.log("Passed automatic toolbar reopening for page and embedded picks, Escape and separate-window fallback");
   console.log("Passed picker, scoped playback, group selection, selected download bytes and tab-specific watch badges");
   popup = await toolbar(mediaPage, worker);
+  await scanPage(popup);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "cookie retry scan");
   await mockLookup(worker, { auth: true, video: { type: "video", title: "Authenticated film", videoId: "fixture", formatId: "hd" } });
   await popup(`window.testCookieReads=0;
@@ -502,6 +526,7 @@ try {
     };
   });
   popup = await toolbar(mediaPage, worker);
+  await scanPage(popup);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "native handoff scan");
   await mockLookup(worker, { video: { type: "video", title: "Selected native format", videoId: "fixture",
     formats: [{ formatId: "video", height: 720, videoOnly: true }], audio: [{ formatId: "audio", language: "en" },
@@ -542,11 +567,13 @@ try {
   const results = await context.newPage();
   await results.goto(base + "/popup.html#tab=" + mixedId);
   await results.locator("#images-view").click();
+  await results.getByRole("button", { name: "Scan page" }).click();
   const row = name => results.locator("#image-results article").filter({ hasText: name });
   await row("Framed photo").waitFor();
   assert.equal(await results.locator("#image-results article").count(), 3);
   assert.match(await row("Framed photo").innerText(), /320w/);
   await results.reload();
+  await results.getByRole("button", { name: "Scan page" }).click();
   await row("Animation").getByRole("button").click();
   const savedImage = async (format, title) => worker.evaluate(async ({ format, title }) => {
     const entry = Object.values(await chrome.storage.local.get(null)).find(j => j.mediaType === "image" &&
@@ -696,6 +723,7 @@ try {
   const opened = await toolbar(mixed, worker);
   await poll(() => opened("!document.getElementById('image-panel').hidden"), "tab remembers Images");
   await opened("document.getElementById('videos-view').click();true");
+  await scanPage(opened);
   await poll(() => opened("document.getElementById('results').innerText.includes('Film')"), "video on the mixed page");
   await opened("document.getElementById('watch').click();true");
   const mixedState = () => worker.evaluate(async id => (await chrome.storage.session.get("tab:" + id))["tab:" + id], mixedId);
@@ -721,6 +749,7 @@ try {
   const localResults = await context.newPage();
   await localResults.goto(base + "/popup.html#tab=" + localId);
   if (fileAllowed) {
+    await localResults.getByRole("button", { name: "Scan page" }).click();
     await localResults.getByRole("heading", { name: "Local photo" }).waitFor();
     await localResults.locator("#image-results button").click();
     const saved = await poll(() => savedImage("png", "Local photo"), "local original image");
@@ -737,12 +766,23 @@ try {
   const fresh = await context.newPage(); await fresh.goto(origin + "/mixed");
   const restoredView = await toolbar(fresh, worker);
   await poll(() => restoredView("!document.getElementById('image-panel').hidden && !document.getElementById('rescan').disabled"), "Images preference after Chrome restart");
+  assert.equal(await restoredView("document.querySelectorAll('#image-results article').length"), 0);
+  assert.equal(await worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length), 0,
+    "arming the image inspector does not start the converter");
+  await restoredView("setTimeout(() => window.close(), 0);true");
+  await poll(() => worker.evaluate(async () => !(await chrome.runtime.getContexts({ contextTypes: ["POPUP"] })).length), "returning to the armed image picker");
+  await fresh.bringToFront();
+  await fresh.getByAltText("Animation").click();
+  await fresh.getByRole("region", { name: "Image inspector" }).waitFor();
+  await fresh.keyboard.press("Escape");
+  const imagesMenu = await toolbar(fresh, worker);
+  await poll(() => imagesMenu("!document.getElementById('image-panel').hidden && !document.getElementById('rescan').disabled"), "image page actions");
   await fresh.evaluate(() => {
     const image = new Image(60, 40); image.alt = "Added after opening"; image.src = "/full.png"; document.body.append(image);
   });
-  await restoredView("document.getElementById('rescan').click();true");
-  await poll(() => restoredView("document.getElementById('image-results').innerText.includes('Added after opening')"), "shared Scan page for images");
-  await restoredView("document.getElementById('videos-view').click();true");
+  await scanPage(imagesMenu);
+  await poll(() => imagesMenu("document.getElementById('image-results').innerText.includes('Added after opening')"), "shared Scan page for images");
+  await imagesMenu("document.getElementById('videos-view').click();true");
   await poll(() => worker.evaluate(async () => (await chrome.storage.local.get('mediaView')).mediaView === "videos"), "Videos preference");
   const another = await context.newPage(); await another.goto(origin + "/players");
   const otherToolbar = await toolbar(another, worker);
