@@ -18,7 +18,8 @@ Both views open with a page scan. Choose **Scan page** to refresh the list after
 - Use the quality menu on an image to select a specific rendition. Responsive sources, linked originals, and matching resize URLs in the same frame can share one row. **Check sizes** measures the candidates and checks for a larger original. A **w** or **x** label is the page’s width or density descriptor. Measured dimensions appear as width × height.
 - **Best available** checks for the largest source when you download. Selecting a specific rendition uses that source for both **Original** and conversion. **Original** preserves its bytes, including animated GIFs. The right-click **Save original image with FrameHarbor** command saves the image URL you clicked.
 - Choose WebP, PNG, JPG, BMP, or ICO to convert locally. AVIF appears when Chrome can encode it. Conversion saves a still image. Images go to the **FrameHarbor** subfolder of your Chrome downloads folder.
-- **Alt+Shift+I** or the page context menu toggles the in-page inspector. Hover over an image and click to see its sources. Press **Esc** to close the inspector across the tab. A video watch continues to count discoveries while you inspect images.
+- **Select element**, **Alt+Shift+I**, or the page context menu opens the image inspector. Click an image and use **Image source** to choose a size. The thumbnail and **Save** use the selected source.
+- Click the thumbnail’s expand icon to see a larger preview. **New tab ↗** opens a web or local-file image at its own address, including images inside embedded galleries. Inline and blob images can be enlarged in place. **Esc** returns to the selected image. Press **Esc** again to leave the inspector. A video watch continues while you inspect images.
 - To inspect a local file, enable **Allow access to file URLs** in FrameHarbor’s extension details. Filter **Downloads** by **Images** or **Videos** to find a saved file or reopen its source.
 
 ## Choose a player

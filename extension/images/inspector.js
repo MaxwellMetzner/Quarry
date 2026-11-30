@@ -324,10 +324,34 @@
         min-width: 0;
       }
 
-      .ii-preview {
+      .ii-expand {
+        position: relative;
+        align-self: start;
+        padding: 0;
+        overflow: hidden;
+        cursor: zoom-in;
+      }
+
+      .ii-expand svg {
+        position: absolute;
+        bottom: 4px;
+        right: 4px;
+        width: 24px;
+        height: 24px;
+        padding: 4px;
+        border-radius: 5px;
+        background: #111827;
+        color: #f8fafc;
+      }
+
+      .ii-expand:focus-visible, .ii-viewer :focus-visible {
+        outline: 2px solid #6ee7b7;
+        outline-offset: -2px;
+      }
+
+      .ii-preview, .ii-viewer img {
         display: block;
         width: 100%;
-        height: 132px;
         object-fit: contain;
         background:
           linear-gradient(45deg, rgba(148, 163, 184, 0.14) 25%, transparent 25%),
@@ -336,8 +360,43 @@
           linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.14) 75%);
         background-size: 18px 18px;
         background-position: 0 0, 0 9px, 9px -9px, -9px 0;
-        border: 1px solid rgba(148, 163, 184, 0.2);
-        border-radius: 7px;
+        background-color: #182133;
+      }
+
+      .ii-preview { height: 132px; }
+
+      .ii-viewer {
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        width: min(96vw, 1800px);
+        height: 94dvh;
+        max-width: none;
+        max-height: none;
+        padding: 0;
+        overflow: hidden;
+        border: 1px solid #475569;
+        border-radius: 8px;
+        background: #0f172a;
+        color: #f8fafc;
+        pointer-events: auto;
+      }
+
+      .ii-viewer[open] {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+
+      .ii-viewer::backdrop { background: rgb(2 6 23 / 80%); }
+      .ii-viewer img { height: 100%; }
+      .ii-viewer header { flex-wrap: wrap; gap: 6px; }
+      .ii-viewer .ii-panel-title { margin-right: auto; }
+      .ii-viewer a { color: #a7f3d0; font-size: 12px; }
+      .ii-viewer p { align-self: center; text-align: center; }
+
+      .ii-toolbar[hidden] ~ .ii-panel {
+        top: 8px;
+        max-height: calc(100dvh - 16px);
       }
 
       .ii-section {
@@ -362,41 +421,8 @@
         min-width: 0;
       }
 
-      .ii-source-list,
-      .ii-candidates {
-        display: grid;
-        gap: 4px;
-      }
-
-      .ii-source-option {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr);
-        gap: 8px;
-        align-items: start;
-        padding: 5px 6px;
-        border: 1px solid rgba(148, 163, 184, 0.16);
-        border-radius: 7px;
-        background: rgba(2, 6, 23, 0.24);
-        cursor: pointer;
-      }
-
-      .ii-source-option:hover,
-      .ii-source-option.ii-selected {
-        border-color: rgba(110, 231, 183, 0.52);
-        background: rgba(6, 78, 59, 0.28);
-      }
-
-      .ii-source-option input {
-        width: 14px;
-        height: 14px;
-        margin: 1px 0 0;
-        accent-color: #34d399;
-        cursor: pointer;
-      }
-
-      .ii-source-copy {
-        min-width: 0;
-      }
+      .ii-source-select { width: 100%; }
+      label.ii-section-title { display: block; }
 
       .ii-save-row {
         display: flex;
@@ -576,6 +602,40 @@
       <div class="ii-panel-body" data-part="panel-body"></div>
     </section>
 
+    <template id="ii-details">
+      <div class="ii-summary">
+        <button type="button" class="ii-expand" data-action="expand-preview" aria-label="Enlarge image preview" title="Enlarge image preview">
+          <img class="ii-preview" alt="">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"></path>
+          </svg>
+        </button>
+        <div class="ii-summary-copy"><div class="ii-badge-row"></div><div class="ii-meta"></div></div>
+      </div>
+      <div class="ii-section">
+        <label class="ii-section-title" for="ii-source">Image source</label>
+        <select id="ii-source" class="ii-format-select ii-source-select"></select>
+        <div class="ii-candidate-subtitle" data-part="discovery"></div>
+      </div>
+      <div class="ii-section">
+        <label class="ii-section-title" for="ii-format">Save format</label>
+        <div class="ii-save-row">
+          <select id="ii-format" class="ii-format-select"></select>
+          <button type="button" data-action="download-selected-format">Save original</button>
+        </div>
+      </div>
+    </template>
+
+    <dialog class="ii-viewer" aria-labelledby="ii-viewer-title">
+      <header class="ii-panel-header">
+        <span class="ii-panel-title" id="ii-viewer-title">Image preview</span>
+        <a target="_blank" rel="noopener" aria-label="Open image in new tab" hidden>New tab ↗</a>
+        <button type="button" data-action="close-preview" aria-label="Close preview" autofocus>Close</button>
+      </header>
+      <img alt="">
+      <p role="status" hidden>This source could not be previewed.</p>
+    </dialog>
+
     <div class="ii-toast" data-part="toast" hidden></div>
   `;
 
@@ -585,11 +645,26 @@
     panel: shadow.querySelector('[data-part="panel"]'),
     panelTitle: shadow.querySelector('[data-part="panel-title"]'),
     panelBody: shadow.querySelector('[data-part="panel-body"]'),
+    detailTemplate: shadow.querySelector("#ii-details"),
+    viewer: shadow.querySelector(".ii-viewer"),
+    viewerImage: shadow.querySelector(".ii-viewer img"),
     toast: shadow.querySelector('[data-part="toast"]')
   };
 
   shadow.addEventListener("click", onShadowClick);
   shadow.addEventListener("change", onShadowChange);
+  shadow.addEventListener("cancel", event => {
+    if (event.target === parts.viewer) {
+      event.preventDefault();
+      closePreview();
+    }
+  }, true);
+  parts.viewerImage.onerror = () => {
+    if (parts.viewer.open && !parts.viewerImage.naturalWidth) {
+      parts.viewerImage.hidden = true;
+      parts.viewer.querySelector("[role=status]").hidden = false;
+    }
+  };
 
   let modeToken = null;
   let toolbarItems = new Map();
@@ -692,6 +767,7 @@
       loadConversionFormats();
       scheduleHoverUpdate();
     } else {
+      closePreview();
       detachListeners();
       parts.toolbar.hidden = true;
       parts.hover.hidden = true;
@@ -779,7 +855,8 @@
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      closeInspector();
+      if (parts.viewer.open) closePreview();
+      else closeInspector();
     }
   }
 
@@ -798,14 +875,26 @@
     pinSelection(selection);
   }
 
-  async function onShadowClick(event) {
+  function onShadowClick(event) {
     if (!event.isTrusted) return;
+    if (event.target === parts.viewer) {
+      closePreview();
+      return;
+    }
     const button = event.target.closest("button[data-action]");
     if (!button) {
       return;
     }
 
     const action = button.dataset.action;
+    if (action === "expand-preview" && state.pinnedSelection) {
+      openPreview(state.pinnedSelection);
+      return;
+    }
+    if (action === "close-preview") {
+      closePreview();
+      return;
+    }
     if (action === "disable") {
       closeInspector();
       return;
@@ -829,9 +918,7 @@
 
     if (action === "download-selected-format" && state.pinnedSelection) {
       const selection = state.pinnedSelection;
-      const format = selectedDetailFormat(button);
-      await discoverHigherQuality(selection);
-      ensureDetailSelection(selection, getSortedCandidates(selection));
+      const format = selection.selectedFormat;
       const candidate = getSelectedCandidate(selection);
       if (format === "original") {
         downloadUrl(candidate.url, selection);
@@ -867,15 +954,16 @@
   }
 
   function onShadowChange(event) {
-    const sourceInput = event.target.closest('input[data-part="source-choice"]');
-    if (sourceInput && state.pinnedSelection) {
-      updateSelectedSource(sourceInput);
+    if (event.target.id === "ii-source" && state.pinnedSelection) {
+      state.pinnedSelection.sourceChosenManually = true;
+      state.pinnedSelection.selectedCandidateUrl = event.target.value;
+      renderSelectionPanel(state.pinnedSelection);
       return;
     }
 
-    const formatInput = event.target.closest('[data-part="format-choice"]');
-    if (formatInput && state.pinnedSelection) {
-      updateSelectedFormat(formatInput);
+    if (event.target.id === "ii-format" && state.pinnedSelection) {
+      state.pinnedSelection.selectedFormat = event.target.value;
+      refreshDetailSaveControls();
       return;
     }
 
@@ -1176,93 +1264,95 @@
 
   function pinSelection(selection) {
     state.pinnedSelection = selection;
+    parts.panelTitle.textContent = "Selected image";
+    parts.panelBody.replaceChildren(parts.detailTemplate.content.cloneNode(true));
+    parts.panel.hidden = false;
     renderSelectionPanel(selection);
     enrichSelection(selection);
   }
 
   function renderSelectionPanel(selection) {
     discoverHigherQuality(selection);
-    parts.panelTitle.textContent = "Selected image";
-    parts.panelBody.replaceChildren();
-
-    const preview = document.createElement("img");
-    preview.className = "ii-preview";
-    preview.src = selection.url;
-    preview.alt = selection.alt || "";
-    preview.referrerPolicy = "no-referrer";
-    const summary = el("div", "ii-summary");
-    const summaryCopy = el("div", "ii-summary-copy");
-    const badgeRow = el("div", "ii-badge-row");
-    badgeRow.append(
-      resolutionBadge(selection),
-      badge(typeLabel(selection.mime || inferMimeFromUrl(selection.url))),
-      badge(sizeLabel(selection.fileSize))
-    );
-    const meta = el("div", "ii-meta");
-    meta.append(
-      metric("Natural", dimensionLabel(selection.naturalWidth, selection.naturalHeight)),
-      metric("Rendered", `${selection.renderedWidth}x${selection.renderedHeight}`),
-      metric("Candidates", String(selection.candidates.length)),
-      metric("Host", hostLabel(selection.url))
-    );
-    summaryCopy.append(badgeRow, meta);
-    summary.append(preview, summaryCopy);
-    parts.panelBody.append(summary);
-
+    enrichCandidateDimensions(selection);
     const candidates = getSortedCandidates(selection);
     ensureDetailSelection(selection, candidates);
-    enrichCandidateDimensions(selection);
+    const candidate = getSelectedCandidate(selection);
+    const current = candidate.url === selection.url;
+    const body = parts.panelBody;
+    const preview = body.querySelector(".ii-preview");
+    if (preview.getAttribute("src") !== candidate.url) {
+      preview.referrerPolicy = selection.element.referrerPolicy || "";
+      preview.src = candidate.url;
+    }
 
-    if (candidates.length) {
-      const candidateSection = section("Sources");
-      if (selection.discoveryStatus) {
-        candidateSection.append(el("div", "ii-candidate-subtitle", selection.discoveryStatus));
-      }
-      const list = el("div", "ii-source-list");
-      for (const candidate of candidates) {
-        const item = el("label", "ii-source-option");
-        if (candidate.url === selection.selectedCandidateUrl) {
-          item.classList.add("ii-selected");
+    const mime = candidateMime(selection, candidate);
+    const size = candidate.headers?.contentLength || (current && selection.fileSize) || performanceInfoForUrl(candidate.url).size;
+    const badges = [];
+    if (candidate.naturalWidth && candidate.naturalHeight) badges.push(resolutionBadge(candidate));
+    if (mime) badges.push(badge(typeLabel(mime)));
+    if (size) badges.push(badge(sizeLabel(size)));
+    body.querySelector(".ii-badge-row").replaceChildren(...badges);
+    body.querySelector(".ii-meta").replaceChildren(
+      metric("Source pixels", dimensionLabel(candidate.naturalWidth, candidate.naturalHeight)),
+      metric("On page", dimensionLabel(selection.renderedWidth, selection.renderedHeight)),
+      metric("Sources", String(candidates.length)),
+      metric("Host", hostLabel(candidate.url))
+    );
+    syncChoices(body.querySelector("#ii-source"), candidates.map(c => [c.url, sourceChoiceLabel(selection, c)]), candidate.url);
+    body.querySelector('[data-part="discovery"]').textContent = selection.discoveryStatus;
+    syncChoices(body.querySelector("#ii-format"), [["original", originalFormatLabel(selection)],
+      ...state.conversionFormats.map(format => [format, "Convert to " + formatLabel(format)])], selection.selectedFormat);
+    refreshDetailSaveControls();
+
+    if (!current && !candidate.headersChecked) {
+      candidate.headersChecked = true;
+      probeUrl(candidate.url).then(headers => {
+        candidate.headers = headers;
+        if (headers && state.pinnedSelection === selection && selection.selectedCandidateUrl === candidate.url) {
+          renderSelectionPanel(selection);
         }
-
-        const input = document.createElement("input");
-        input.type = "radio";
-        input.name = "ii-source-choice";
-        input.dataset.part = "source-choice";
-        input.value = candidate.url;
-        input.checked = candidate.url === selection.selectedCandidateUrl;
-        input.setAttribute("aria-label", sourceChoiceLabel(candidate));
-
-        const text = el("div", "ii-source-copy");
-        text.append(
-          el("div", "ii-candidate-title", candidateTitle(candidate)),
-          el("div", "ii-candidate-subtitle", candidateSummary(candidate))
-        );
-        item.append(input, text);
-        list.append(item);
-      }
-      candidateSection.append(list);
-      parts.panelBody.append(candidateSection);
+      });
     }
+  }
 
-    const saveSection = section("Save");
-    const saveRow = el("div", "ii-save-row");
-    const formats = document.createElement("select");
-    formats.className = "ii-format-select";
-    formats.dataset.part = "format-choice";
-    formats.setAttribute("aria-label", "Save format");
-    formats.append(option("original", originalFormatLabel(selection), selection.selectedFormat === "original"));
-    for (const format of state.conversionFormats) {
-      formats.append(option(format, `Convert to ${formatLabel(format)}`, selection.selectedFormat === format));
+  // Keep the native control and its options alive while dimensions and original-image probes arrive.
+  function syncChoices(select, choices, value) {
+    const existing = new Map(Array.from(select.options, node => [node.value, node]));
+    for (const [index, [key, label]] of choices.entries()) {
+      const node = existing.get(key) || option(key, label);
+      if (node.textContent !== label) node.textContent = label;
+      if (select.options[index] !== node) select.insertBefore(node, select.options[index] || null);
     }
-    saveRow.append(formats, actionButton(saveActionLabel(selection.selectedFormat), "download-selected-format"));
-    saveSection.append(saveRow);
-    parts.panelBody.append(saveSection);
+    while (select.options.length > choices.length) select.remove(select.options.length - 1);
+    if (select.value !== value) select.value = value;
+  }
 
-    parts.panel.hidden = false;
+  function openPreview(selection) {
+    const candidate = getSelectedCandidate(selection);
+    selection.sourceChosenManually = true;
+    parts.hover.hidden = true;
+    const link = parts.viewer.querySelector("a");
+    link.hidden = !/^(https?:|file:)/i.test(candidate.url);
+    if (link.hidden) link.removeAttribute("href");
+    else link.href = candidate.url;
+    link.referrerPolicy = selection.element.referrerPolicy || "";
+    parts.viewer.querySelector("[role=status]").hidden = true;
+    parts.viewerImage.hidden = false;
+    parts.viewerImage.alt = selection.alt || "Selected image";
+    parts.viewerImage.referrerPolicy = selection.element.referrerPolicy || "";
+    parts.viewerImage.src = candidate.url;
+    parts.viewer.showModal();
+  }
+
+  function closePreview() {
+    if (!parts.viewer.open) return;
+    parts.viewer.close();
+    parts.viewerImage.removeAttribute("src");
+    parts.viewer.querySelector("a").removeAttribute("href");
   }
 
   function renderScanPanel() {
+    state.pinnedSelection = null;
     parts.panelTitle.textContent = "Page images";
     parts.panelBody.replaceChildren();
     showToast("Scanning visible page images...");
@@ -1454,7 +1544,7 @@
       renderHover(selection);
     }
 
-    if (state.pinnedSelection && state.pinnedSelection.id === selection.id && !parts.panel.hidden) {
+    if (state.pinnedSelection === selection && !parts.panel.hidden) {
       renderSelectionPanel(selection);
     }
   }
@@ -1771,7 +1861,7 @@
       }
 
       if (!guesses.length) {
-        selection.discoveryStatus = "No additional original-image hints found.";
+        selection.discoveryStatus = "";
         return;
       }
 
@@ -1837,39 +1927,9 @@
       selection.selectedCandidateUrl = options[0].url;
     }
 
-    if (!selection.selectedFormat) {
+    if (selection.selectedFormat !== "original" && !state.conversionFormats.includes(selection.selectedFormat)) {
       selection.selectedFormat = "original";
     }
-  }
-
-  function updateSelectedSource(input) {
-    input.checked = true;
-    state.pinnedSelection.sourceChosenManually = true;
-    state.pinnedSelection.selectedCandidateUrl = input.value;
-
-    const list = input.closest(".ii-source-list");
-    if (!list) {
-      return;
-    }
-
-    for (const option of list.querySelectorAll(".ii-source-option")) {
-      const optionInput = option.querySelector('input[data-part="source-choice"]');
-      const selected = optionInput === input;
-      if (optionInput) {
-        optionInput.checked = selected;
-      }
-      option.classList.toggle("ii-selected", selected);
-    }
-    refreshDetailSaveControls();
-  }
-
-  function updateSelectedFormat(input) {
-    if (input.type === "radio" && !input.checked) {
-      return;
-    }
-
-    state.pinnedSelection.selectedFormat = input.value;
-    refreshDetailSaveControls();
   }
 
   function candidateScore(candidate) {
@@ -1881,34 +1941,12 @@
     );
   }
 
-  function candidateTitle(candidate) {
-    return candidateResolutionLabel(candidate) || candidate.label || candidate.source || "Image source";
-  }
-
-  function sourceChoiceLabel(candidate) {
-    const title = candidateTitle(candidate);
-    const summary = candidateSummary(candidate);
-    return summary ? `${title}, ${summary}` : title;
-  }
-
-  function candidateSummary(candidate) {
-    const bits = [];
-    const descriptor = candidateDescriptorLabel(candidate);
-    if (descriptor && descriptor !== candidateTitle(candidate)) {
-      bits.push(descriptor);
-    }
-    if (candidate.source) {
-      bits.push(candidate.source);
-    }
-    bits.push(hostLabel(candidate.url));
-    return bits.join(" | ");
-  }
-
-  function candidateResolutionLabel(candidate) {
-    if (candidate.naturalWidth && candidate.naturalHeight) {
-      return dimensionLabel(candidate.naturalWidth, candidate.naturalHeight);
-    }
-    return candidateDescriptorLabel(candidate);
+  function sourceChoiceLabel(selection, candidate) {
+    const resolution = candidate.naturalWidth && candidate.naturalHeight
+      ? candidate.naturalWidth + " × " + candidate.naturalHeight : candidateDescriptorLabel(candidate);
+    const type = typeLabel(candidateMime(selection, candidate));
+    const source = candidate.source === "current" ? "Displayed" : candidate.source || candidate.label;
+    return [resolution, type !== "Unknown" && type, source, hostLabel(candidate.url)].filter(Boolean).join(" · ");
   }
 
   function candidateDescriptorLabel(candidate) {
@@ -1966,12 +2004,6 @@
     return wrapper;
   }
 
-  function section(title) {
-    const wrapper = el("div", "ii-section");
-    wrapper.append(el("div", "ii-section-title", title));
-    return wrapper;
-  }
-
   function badge(text, extraClass = "") {
     return el("span", `ii-badge ${extraClass}`.trim(), text || "Unknown");
   }
@@ -2014,12 +2046,6 @@
     return select ? select.value : "original";
   }
 
-  function selectedDetailFormat(button) {
-    const section = button.closest(".ii-section");
-    const input = section ? section.querySelector('[data-part="format-choice"]') : null;
-    return input ? input.value : (state.pinnedSelection && state.pinnedSelection.selectedFormat) || "original";
-  }
-
   function updateSaveControlLabel(wrapper) {
     if (!wrapper) {
       return;
@@ -2036,12 +2062,6 @@
       return;
     }
 
-    const format = parts.panelBody.querySelector('[data-part="format-choice"]');
-    const original = format && format.querySelector('option[value="original"]');
-    if (original) {
-      original.textContent = originalFormatLabel(state.pinnedSelection);
-    }
-
     const button = parts.panelBody.querySelector('button[data-action="download-selected-format"]');
     if (button) {
       button.textContent = saveActionLabel(state.pinnedSelection.selectedFormat);
@@ -2053,9 +2073,13 @@
       return "Original";
     }
     const candidate = getSelectedCandidate(selection);
-    const mime = inferMimeFromUrl(candidate.url) || selection.mime || inferMimeFromUrl(selection.url);
+    const mime = candidateMime(selection, candidate);
     const type = typeLabel(mime);
     return type === "Unknown" ? "Original" : `Original (${type})`;
+  }
+
+  function candidateMime(selection, candidate) {
+    return candidate.headers?.contentType || (candidate.url === selection.url && selection.mime) || inferMimeFromUrl(candidate.url);
   }
 
   function formatLabel(format) {
