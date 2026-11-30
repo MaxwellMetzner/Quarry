@@ -1,6 +1,7 @@
 import { formatBytes } from "../catalog.js";
 import { installInFrames, runInFrames } from "../frames.js";
 import { qualityMenu, setQualityOptions } from "../quality-menu.js";
+import { resultCard } from "../result-card.js";
 
 const $ = id => document.getElementById(id);
 let generation = 0;
@@ -11,24 +12,21 @@ function notice(message) {
 }
 
 function imageRow(tabId, row) {
-  const card = document.createElement("article");
+  const { card, action: save, info } = resultCard(row.title);
   const thumbnail = document.createElement("img");
+  thumbnail.className = "result-thumbnail";
   thumbnail.alt = "";
   thumbnail.loading = "lazy";
   thumbnail.referrerPolicy = "no-referrer";
-  const info = document.createElement("div");
-  const title = document.createElement("h2");
-  title.textContent = row.title;
-  title.title = row.title;
   const meta = document.createElement("p");
-  meta.className = "source";
+  meta.className = "result-meta";
   function showSource(source) {
     if (source.preview) thumbnail.src = source.preview; else thumbnail.removeAttribute("src");
     meta.textContent = [source.width && source.height ? source.width + " × " + source.height : source.descriptor,
       formatBytes(source.size), row.kind !== row.title && row.kind].filter(Boolean).join(" · ");
   }
   showSource(row);
-  info.append(title, meta);
+  info.append(meta);
   let selected = "auto";
   if (row.sources.length > 1 || row.canCheck) {
     let checked = false;
@@ -42,7 +40,7 @@ function imageRow(tabId, row) {
     };
     const quality = qualityMenu(row.title, choices(), selected, update);
     const controls = document.createElement("div");
-    controls.className = "image-quality";
+    controls.className = "result-options";
     info.append(controls);
     const check = document.createElement("button");
     check.className = "text-button check-sizes";
@@ -62,9 +60,6 @@ function imageRow(tabId, row) {
     };
     controls.append(quality, check);
   }
-  const save = document.createElement("button");
-  save.className = "quiet";
-  save.textContent = "Download";
   save.onclick = async () => {
     save.disabled = true;
     const format = $("image-format").value;
@@ -79,7 +74,7 @@ function imageRow(tabId, row) {
     } catch (error) { notice(error.message); }
     finally { save.disabled = false; }
   };
-  card.append(thumbnail, info, save);
+  card.prepend(thumbnail);
   return card;
 }
 

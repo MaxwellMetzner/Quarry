@@ -6,6 +6,7 @@ import { cookieSite, siteCookies } from "./site-cookies.js";
 import { scanTab } from "./scan.js";
 import { requestPlayback } from "./playback.js";
 import { qualityMenu } from "./quality-menu.js";
+import { resultCard } from "./result-card.js";
 import { resetImageScan, scanImages } from "./images/popup.js";
 
 const $ = id => document.getElementById(id);
@@ -72,7 +73,7 @@ function render() {
   const eligible = groups.map(g => g.active).filter(i => i.kind !== "stream" && !i.problem &&
     (!pageState.selected || ["selected", "likely"].includes(i.match)));
   const [best, runner] = eligible;
-  const expanded = new Set([...$("results").querySelectorAll("details[open]")].map(el => el.parentElement.dataset.source));
+  const expanded = new Set([...$("results").querySelectorAll("details[open]")].map(el => el.closest("article").dataset.source));
   $("results").replaceChildren();
   $("status").textContent = groups.length ? groups.length + (groups.length === 1 ? " result found" : " results found") :
     "No video found yet. Open Player tools and choose Play & scan to load the player.";
@@ -82,22 +83,19 @@ function render() {
   for (const group of groups) {
     const item = group.active;
     const recommended = item === best;
-    const card = document.createElement("article");
+    const title = displayName(item);
+    const { card, action: button, info } = resultCard(title, recommended);
     card.dataset.source = group.key;
-    const text = (tag, cls, value, parent = card) => {
+    const text = (tag, cls, value, parent = info) => {
       const el = document.createElement(tag); el.className = cls; el.textContent = value; parent.append(el); return el;
     };
-    const heading = text("div", "source-heading", "");
-    const name = text("h2", "", displayName(item), heading);
-    name.title = name.textContent;
-    if (recommended) { card.className = "best"; text("span", "pick", "Recommended", heading); }
     const format = item.kind === "file" && fileExtension(item) ? fileExtension(item).toUpperCase() : labels[item.kind];
     const meta = [format, item.height && item.height + "p", formatDuration(item.duration),
       item.size ? (item.estimated ? "≈ " : "") + formatBytes(item.size) : ""].filter(Boolean).join(" · ");
     const host = new URL(item.url.startsWith("blob:") ? item.url.slice(5) : item.url, tab.url).hostname;
     const qualityChosen = group.options.length > 1 && !item.problem;
-    const button = text("button", recommended ? "" : "quiet", qualityChosen ? "Download" :
-      item.kind === "stream" || item.kind === "dash" ? "Use yt-dlp" : item.kind === "hls" ? "Open stream" : "Download");
+    if (!qualityChosen && (item.kind === "stream" || item.kind === "dash")) button.textContent = "Use yt-dlp";
+    else if (!qualityChosen && item.kind === "hls") button.textContent = "Open stream";
     button.addEventListener("click", async () => {
       button.disabled = true;
       try { await download(item, qualityChosen); } catch (error) { notify(error.message); }
@@ -108,7 +106,7 @@ function render() {
         o.kind === "file" ? fileExtension(o)?.toUpperCase() : labels[o.kind], o.kind === "native" && o.ext?.toUpperCase(),
         o.codec, o.language, o.size && (o.estimated ? "≈ " : "") + formatBytes(o.size),
         o.track ? "Merge audio" : o.videoOnly ? "Video only" : o.separate && "Separate tracks"].filter(Boolean).join(" · ") || "Source" }));
-      card.append(qualityMenu(name.textContent, options, optionId(item), value => {
+      info.append(qualityMenu(title, options, optionId(item), value => {
         choices.set(group.key, value);
         const picked = group.options.find(o => optionId(o) === value);
         if (picked?.kind === "native" && picked.language && !picked.videoOnly) remember({ audio: picked.language });
@@ -152,7 +150,8 @@ function render() {
     if (reason) text("p", "reason", reason);
     if (pageState.watch && group.options.some(o => pageState.watch.found.includes(o.url) || pageState.watch.found.includes(o.variantUrl)))
       text("p", "reason", "Found while watching");
-    const details = text("details", "source-details", "");
+    const details = text("details", "result-meta source-details", "");
+    info.prepend(details);
     details.open = expanded.has(card.dataset.source);
     text("summary", "", meta, details);
     text("p", "source", (item.likelyPlayer ? "Likely player stream" : item.source) + (host ? " · " + host : ""), details);

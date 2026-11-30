@@ -47,6 +47,7 @@ async function refresh() {
     else status.textContent = "";
     for (const { key, item, direct, open } of rows) {
       const card = document.createElement("article"), title = document.createElement("h2");
+      card.className = "surface";
       title.textContent = item.title || direct?.filename?.split(/[/\\]/).pop() || "Video download";
       const info = document.createElement("p"); info.className = "details";
       const actions = document.createElement("div"); actions.className = "controls";

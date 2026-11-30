@@ -1,9 +1,11 @@
 import { convertAndSave, getConversionFormats, probeImage, saveOriginal } from "./downloads.js";
 import { installInFrames, runInFrames } from "../frames.js";
+import { inspectorStyles } from "../inspector-styles.js";
 
 export async function setImageMode(tabId, token, documentIds) {
   const ids = token ? await installInFrames(tabId, "images/inspector.js", documentIds) : documentIds;
-  await runInFrames(tabId, value => window.frameHarborImages?.setEnabled(value), [token], ids);
+  const styles = token ? await inspectorStyles() : null;
+  await runInFrames(tabId, (value, css) => window.frameHarborImages?.setEnabled(value, css), [token, styles], ids);
 }
 
 async function checkImageAddress(url, frameUrl) {

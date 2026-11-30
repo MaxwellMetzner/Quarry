@@ -24,6 +24,22 @@ async function poll(read, description) {
   }
   throw new Error("Timed out waiting for " + description);
 }
+async function controlThemes(page, control) {
+  const themes = [];
+  await page.mouse.move(0, 0);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    themes.push(await poll(() => control.evaluate((element, scheme) => {
+      if (!element.isConnected || !matchMedia("(prefers-color-scheme: " + scheme + ")").matches) return;
+      const style = getComputedStyle(element);
+      return [style.backgroundColor, style.color, style.borderTopColor, style.borderRadius, style.fontFamily, style.fontWeight];
+    }, colorScheme), colorScheme + " theme on the rendered control"));
+  }
+  await page.emulateMedia({ colorScheme: null });
+  assert.notDeepEqual(themes[0], themes[1], "controls adapt to the system color scheme");
+  return themes;
+}
+
 async function launch() {
   context = await chromium.launchPersistentContext(path.join(temp, "profile"), {
     executablePath: process.env.CHROME_BIN || chromium.executablePath(), headless: true,
@@ -379,6 +395,7 @@ try {
   const panel = embed.getByRole("region", { name: "Video inspector" });
   const selector = panel.getByRole("combobox", { name: "Video source" });
   await selector.waitFor();
+  const inspectorThemes = await controlThemes(players, selector);
   await poll(async () => (await selector.locator("option").count()) === 2, "player sources");
   const low = origin.replace("127.0.0.1", "localhost") + "/film.mp4?low";
   assert.match(await selector.innerText(), /720p/);
@@ -434,6 +451,8 @@ try {
   await embed.locator("#target").click();
   const fallback = await fallbackOpened;
   await fallback.locator("article.best h2").waitFor();
+  const resultThemes = await controlThemes(fallback, fallback.locator("article.best .quality-choice"));
+  assert.deepEqual(resultThemes, inspectorThemes);
   assert.equal(await fallback.locator("article.best h2").textContent(), "My film");
   await fallback.getByRole("button", { name: "Clear selection" }).click();
   await poll(async () => !(await state())?.selected, "results window controls the source tab");
@@ -540,6 +559,7 @@ try {
   assert.deepEqual(await readFile(gif.filename), animated);
   const portrait = row("Framed photo");
   const imageQuality = portrait.getByRole("combobox", { name: "Quality for Framed photo" });
+  assert.deepEqual(await controlThemes(results, imageQuality), resultThemes);
   await portrait.getByRole("button", { name: "Check sizes" }).click();
   await poll(async () => (await imageQuality.innerText()).includes("640 × 360"), "verified larger version");
   await imageQuality.selectOption(await imageQuality.locator("option").filter({ hasText: "80 × 45" }).getAttribute("value"));
@@ -603,6 +623,7 @@ try {
   await results.getByRole("button", { name: "Select element" }).click();
   await framedPhoto.click();
   const source = gallery.getByRole("combobox", { name: "Image source" });
+  assert.deepEqual(await controlThemes(mixed, source), inspectorThemes);
   const enlarge = gallery.getByRole("button", { name: "Enlarge image preview" });
   const viewer = gallery.getByRole("dialog", { name: "Image preview" });
   const smallUrl = galleryOrigin + "/small.png?picture";

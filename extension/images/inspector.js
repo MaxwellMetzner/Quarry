@@ -38,605 +38,59 @@
   const shadow = host.attachShadow({ mode: "open" });
 
   shadow.innerHTML = `
-    <style>
-      :host {
-        all: initial;
-        position: fixed;
-        inset: 0;
-        z-index: 2147483647;
-        pointer-events: none;
-        color-scheme: dark;
-        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      }
-
-      * {
-        box-sizing: border-box;
-      }
-
-      [hidden] {
-        display: none !important;
-      }
-
-      button {
-        appearance: none;
-        border: 1px solid rgba(229, 231, 235, 0.16);
-        background: rgba(17, 24, 39, 0.92);
-        color: #f8fafc;
-        border-radius: 7px;
-        font: 600 12px/1 ui-sans-serif, system-ui, sans-serif;
-        min-height: 28px;
-        padding: 7px 9px;
-        cursor: pointer;
-      }
-
-      button:hover {
-        border-color: rgba(110, 231, 183, 0.72);
-        background: rgba(6, 78, 59, 0.94);
-      }
-
-      button:active {
-        transform: translateY(1px);
-      }
-
-      .ii-toolbar {
-        position: fixed;
-        top: 14px;
-        right: 14px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 40px;
-        padding: 7px;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 8px;
-        background: rgba(15, 23, 42, 0.94);
-        box-shadow: 0 14px 36px rgba(2, 6, 23, 0.34);
-        color: #f8fafc;
-        pointer-events: auto;
-      }
-
-      .ii-brand {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        padding: 0 6px 0 4px;
-        font-size: 12px;
-        font-weight: 750;
-        white-space: nowrap;
-      }
-
-      .ii-dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 999px;
-        background: #34d399;
-        box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16);
-      }
-
-      .ii-hover {
-        position: fixed;
-        width: 292px;
-        border: 1px solid rgba(148, 163, 184, 0.26);
-        border-radius: 8px;
-        background: rgba(15, 23, 42, 0.96);
-        color: #e5e7eb;
-        box-shadow: 0 16px 40px rgba(2, 6, 23, 0.38);
-        overflow: hidden;
-        pointer-events: none;
-      }
-
-      .ii-hover-inner {
-        padding: 10px;
-      }
-
-      .ii-hover-head {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 8px;
-        margin-bottom: 9px;
-      }
-
-      .ii-title {
-        min-width: 0;
-        font-size: 13px;
-        font-weight: 760;
-        line-height: 1.2;
-        color: #f8fafc;
-      }
-
-      .ii-subtitle {
-        margin-top: 3px;
-        color: #94a3b8;
-        font-size: 11px;
-        line-height: 1.25;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-
-      .ii-badge-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 5px;
-        margin-bottom: 8px;
-      }
-
-      .ii-badge {
-        display: inline-flex;
-        align-items: center;
-        min-height: 22px;
-        padding: 4px 6px;
-        border-radius: 6px;
-        background: rgba(30, 41, 59, 0.92);
-        border: 1px solid rgba(148, 163, 184, 0.18);
-        color: #e2e8f0;
-        font-size: 11px;
-        font-weight: 700;
-      }
-
-      .ii-badge.ii-res-fhd { color: #bfdbfe; border-color: rgba(96, 165, 250, 0.34); }
-      .ii-badge.ii-res-qhd { color: #bbf7d0; border-color: rgba(74, 222, 128, 0.34); }
-      .ii-badge.ii-res-4k { color: #fde68a; border-color: rgba(251, 191, 36, 0.38); }
-      .ii-badge.ii-res-8k { color: #fecdd3; border-color: rgba(251, 113, 133, 0.42); }
-
-      .ii-meta {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 6px;
-      }
-
-      .ii-metric {
-        min-width: 0;
-        border: 1px solid rgba(148, 163, 184, 0.16);
-        border-radius: 7px;
-        background: rgba(2, 6, 23, 0.24);
-        padding: 7px;
-      }
-
-      .ii-label {
-        color: #94a3b8;
-        font-size: 10px;
-        font-weight: 700;
-        line-height: 1;
-        text-transform: uppercase;
-      }
-
-      .ii-value {
-        margin-top: 5px;
-        min-width: 0;
-        color: #f8fafc;
-        font-size: 12px;
-        line-height: 1.1;
-        overflow-wrap: anywhere;
-      }
-
-      .ii-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin-top: 9px;
-      }
-
-      .ii-actions button,
-      .ii-actions select,
-      .ii-panel input,
-      .ii-panel select,
-      .ii-panel button,
-      .ii-toolbar button {
-        pointer-events: auto;
-      }
-
-      .ii-save-menu {
-        display: inline-flex;
-        align-items: stretch;
-        min-width: 0;
-      }
-
-      .ii-save-menu button {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0;
-        border-top-right-radius: 0;
-        border-bottom-right-radius: 0;
-        min-width: 60px;
-        padding-inline: 10px;
-        border-color: rgba(110, 231, 183, 0.56);
-        background: rgba(5, 150, 105, 0.9);
-        color: #ecfdf5;
-      }
-
-      .ii-save-menu button:hover {
-        border-color: rgba(167, 243, 208, 0.82);
-        background: rgba(4, 120, 87, 0.98);
-      }
-
-      .ii-save-menu select {
-        appearance: none;
-        border: 1px solid rgba(229, 231, 235, 0.16);
-        border-left: 0;
-        border-radius: 0 7px 7px 0;
-        background:
-          linear-gradient(45deg, transparent 50%, #cbd5e1 50%) right 10px center / 5px 5px no-repeat,
-          linear-gradient(135deg, #cbd5e1 50%, transparent 50%) right 6px center / 5px 5px no-repeat,
-          rgba(17, 24, 39, 0.92);
-        color: #f8fafc;
-        cursor: pointer;
-        font: 650 12px/1 ui-sans-serif, system-ui, sans-serif;
-        min-height: 28px;
-        max-width: 92px;
-        padding: 7px 22px 7px 8px;
-      }
-
-      .ii-save-menu select:hover {
-        border-color: rgba(110, 231, 183, 0.72);
-        background-color: rgba(6, 78, 59, 0.94);
-      }
-
-      .ii-panel {
-        position: fixed;
-        top: 64px;
-        right: 14px;
-        width: 380px;
-        max-height: calc(100vh - 82px);
-        display: flex;
-        flex-direction: column;
-        border: 1px solid rgba(148, 163, 184, 0.26);
-        border-radius: 8px;
-        background: rgba(15, 23, 42, 0.97);
-        color: #e5e7eb;
-        box-shadow: 0 18px 48px rgba(2, 6, 23, 0.44);
-        overflow: hidden;
-        pointer-events: auto;
-      }
-
-      .ii-panel-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        padding: 8px 10px;
-        border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-      }
-
-      .ii-panel-title {
-        min-width: 0;
-        color: #f8fafc;
-        font-size: 14px;
-        font-weight: 780;
-        line-height: 1.2;
-      }
-
-      .ii-panel-body {
-        overflow: auto;
-        padding: 8px;
-      }
-
-      .ii-summary {
-        display: grid;
-        grid-template-columns: minmax(112px, 0.8fr) minmax(0, 1.2fr);
-        gap: 8px;
-        align-items: stretch;
-      }
-
-      .ii-summary-copy {
-        min-width: 0;
-      }
-
-      .ii-expand {
-        position: relative;
-        align-self: start;
-        padding: 0;
-        overflow: hidden;
-        cursor: zoom-in;
-      }
-
-      .ii-expand svg {
-        position: absolute;
-        bottom: 4px;
-        right: 4px;
-        width: 24px;
-        height: 24px;
-        padding: 4px;
-        border-radius: 5px;
-        background: #111827;
-        color: #f8fafc;
-      }
-
-      .ii-expand:focus-visible, .ii-viewer :focus-visible {
-        outline: 2px solid #6ee7b7;
-        outline-offset: -2px;
-      }
-
-      .ii-preview, .ii-viewer img {
-        display: block;
-        width: 100%;
-        object-fit: contain;
-        background:
-          linear-gradient(45deg, rgba(148, 163, 184, 0.14) 25%, transparent 25%),
-          linear-gradient(-45deg, rgba(148, 163, 184, 0.14) 25%, transparent 25%),
-          linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.14) 75%),
-          linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.14) 75%);
-        background-size: 18px 18px;
-        background-position: 0 0, 0 9px, 9px -9px, -9px 0;
-        background-color: #182133;
-      }
-
-      .ii-preview { height: 132px; }
-
-      .ii-viewer {
-        position: fixed;
-        inset: 0;
-        margin: auto;
-        width: min(96vw, 1800px);
-        height: 94dvh;
-        max-width: none;
-        max-height: none;
-        padding: 0;
-        overflow: hidden;
-        border: 1px solid #475569;
-        border-radius: 8px;
-        background: #0f172a;
-        color: #f8fafc;
-        pointer-events: auto;
-      }
-
-      .ii-viewer[open] {
-        display: grid;
-        grid-template-rows: auto minmax(0, 1fr);
-      }
-
-      .ii-viewer::backdrop { background: rgb(2 6 23 / 80%); }
-      .ii-viewer img { height: 100%; }
-      .ii-viewer header { flex-wrap: wrap; gap: 6px; }
-      .ii-viewer .ii-panel-title { margin-right: auto; }
-      .ii-viewer a { color: #a7f3d0; font-size: 12px; }
-      .ii-viewer p { align-self: center; text-align: center; }
-
-      .ii-toolbar[hidden] ~ .ii-panel {
-        top: 8px;
-        max-height: calc(100dvh - 16px);
-      }
-
-      .ii-section {
-        margin-top: 8px;
-      }
-
-      .ii-section-title {
-        color: #cbd5e1;
-        font-size: 11px;
-        font-weight: 780;
-        margin-bottom: 5px;
-        text-transform: uppercase;
-      }
-
-      .ii-button-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 6px;
-      }
-
-      .ii-button-grid button {
-        min-width: 0;
-      }
-
-      .ii-source-select { width: 100%; }
-      label.ii-section-title { display: block; }
-
-      .ii-save-row {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .ii-format-select {
-        min-width: 0;
-        flex: 1 1 auto;
-        min-height: 30px;
-        border: 1px solid rgba(229, 231, 235, 0.16);
-        border-radius: 7px;
-        background: rgba(17, 24, 39, 0.92);
-        color: #f8fafc;
-        padding: 6px 8px;
-        font: 650 12px/1 ui-sans-serif, system-ui, sans-serif;
-        cursor: pointer;
-      }
-
-      .ii-save-row button {
-        flex: 0 0 auto;
-        border-color: rgba(110, 231, 183, 0.56);
-        background: rgba(5, 150, 105, 0.9);
-      }
-
-      .ii-save-row button:hover {
-        border-color: rgba(167, 243, 208, 0.82);
-        background: rgba(4, 120, 87, 0.98);
-      }
-
-      .ii-candidate {
-        display: grid;
-        grid-template-columns: 1fr auto;
-        gap: 8px;
-        align-items: center;
-        padding: 7px;
-        border: 1px solid rgba(148, 163, 184, 0.16);
-        border-radius: 7px;
-        background: rgba(2, 6, 23, 0.24);
-      }
-
-      .ii-candidate-title {
-        color: #f8fafc;
-        font-size: 12px;
-        font-weight: 720;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-
-      .ii-candidate-subtitle {
-        margin-top: 3px;
-        color: #94a3b8;
-        font-size: 11px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-
-      .ii-section > .ii-candidate-subtitle {
-        margin: 0 0 5px;
-      }
-
-      .ii-summary .ii-badge-row {
-        margin: 0 0 6px;
-      }
-
-      .ii-summary .ii-meta {
-        gap: 4px;
-      }
-
-      .ii-summary .ii-metric {
-        padding: 5px 6px;
-      }
-
-      .ii-summary .ii-value {
-        margin-top: 3px;
-        font-size: 11px;
-      }
-
-      .ii-list {
-        display: grid;
-        gap: 8px;
-      }
-
-      .ii-list-item {
-        display: grid;
-        grid-template-columns: 58px minmax(0, 1fr);
-        gap: 8px;
-        align-items: center;
-        padding: 7px;
-        border: 1px solid rgba(148, 163, 184, 0.16);
-        border-radius: 7px;
-        background: rgba(2, 6, 23, 0.24);
-      }
-
-      .ii-list-item img {
-        width: 58px;
-        height: 42px;
-        object-fit: cover;
-        border-radius: 6px;
-        background: rgba(15, 23, 42, 0.8);
-      }
-
-      .ii-row-actions {
-        display: flex;
-        align-items: center;
-        justify-content: flex-start;
-        flex-wrap: wrap;
-        gap: 6px;
-        grid-column: 2;
-        min-width: 0;
-      }
-
-      .ii-toast {
-        position: fixed;
-        left: 50%;
-        bottom: 18px;
-        max-width: min(520px, calc(100vw - 28px));
-        transform: translateX(-50%);
-        padding: 10px 12px;
-        border: 1px solid rgba(148, 163, 184, 0.24);
-        border-radius: 8px;
-        background: rgba(15, 23, 42, 0.96);
-        color: #f8fafc;
-        font: 650 13px/1.35 ui-sans-serif, system-ui, sans-serif;
-        box-shadow: 0 14px 34px rgba(2, 6, 23, 0.36);
-        pointer-events: none;
-      }
-
-      @media (max-width: 520px) {
-        .ii-toolbar {
-          left: 10px;
-          right: 10px;
-          justify-content: space-between;
-        }
-
-        .ii-panel {
-          left: 10px;
-          right: 10px;
-          top: 62px;
-          width: auto;
-          max-height: calc(100vh - 72px);
-        }
-
-        .ii-hover {
-          width: min(292px, calc(100vw - 20px));
-        }
-
-        .ii-summary {
-          grid-template-columns: 112px minmax(0, 1fr);
-        }
-
-        .ii-preview {
-          height: 124px;
-        }
-      }
-    </style>
-
-    <div class="ii-toolbar" data-part="toolbar" hidden>
-      <div class="ii-brand">
-        <span class="ii-dot"></span>
-        <span>FrameHarbor Images</span>
+    <div class="fh-inspector">
+      <div class="inspector-bar surface" data-part="toolbar" hidden>
+        <span class="inspector-brand">FrameHarbor Images</span>
+        <button type="button" class="quiet" data-action="scan">Scan page</button>
+        <button type="button" class="quiet" data-action="disable">Close</button>
       </div>
-      <button type="button" data-action="scan">Scan</button>
-      <button type="button" data-action="disable">Close</button>
-    </div>
 
-    <div class="ii-hover" data-part="hover" hidden></div>
+      <div class="ii-hover inspector-hover surface" data-part="hover" hidden></div>
 
-    <section class="ii-panel" data-part="panel" hidden>
-      <header class="ii-panel-header">
-        <div class="ii-panel-title" data-part="panel-title">FrameHarbor Images</div>
-        <button type="button" data-action="close-panel">Close</button>
-      </header>
-      <div class="ii-panel-body" data-part="panel-body"></div>
-    </section>
+      <section class="inspector-panel surface" aria-label="Image inspector" data-part="panel" hidden>
+        <header class="panel-header">
+          <div class="panel-title" data-part="panel-title">FrameHarbor Images</div>
+          <button type="button" class="quiet" data-action="close-panel">Close</button>
+        </header>
+        <div class="panel-body" data-part="panel-body"></div>
+      </section>
 
-    <template id="ii-details">
-      <div class="ii-summary">
-        <button type="button" class="ii-expand" data-action="expand-preview" aria-label="Enlarge image preview" title="Enlarge image preview">
-          <img class="ii-preview" alt="">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"></path>
-          </svg>
-        </button>
-        <div class="ii-summary-copy"><div class="ii-badge-row"></div><div class="ii-meta"></div></div>
-      </div>
-      <div class="ii-section">
-        <label class="ii-section-title" for="ii-source">Image source</label>
-        <select id="ii-source" class="ii-format-select ii-source-select"></select>
-        <div class="ii-candidate-subtitle" data-part="discovery"></div>
-      </div>
-      <div class="ii-section">
-        <label class="ii-section-title" for="ii-format">Save format</label>
-        <div class="ii-save-row">
-          <select id="ii-format" class="ii-format-select"></select>
-          <button type="button" data-action="download-selected-format">Save original</button>
+      <template id="ii-details">
+        <div class="ii-summary">
+          <button type="button" class="ii-expand quiet" data-action="expand-preview" aria-label="Enlarge image preview" title="Enlarge image preview">
+            <img class="ii-preview" alt="">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"></path>
+            </svg>
+          </button>
+          <div class="ii-summary-copy"><div class="ii-badge-row"></div><div class="ii-meta"></div></div>
         </div>
-      </div>
-    </template>
+        <div class="ii-section">
+          <label class="field-label" for="ii-source">Image source</label>
+          <select id="ii-source" class="ii-format-select ii-source-select"></select>
+          <div class="ii-candidate-subtitle" data-part="discovery"></div>
+        </div>
+        <div class="ii-section">
+          <label class="field-label" for="ii-format">Save format</label>
+          <div class="action-row">
+            <select id="ii-format" class="ii-format-select"></select>
+            <button type="button" data-action="download-selected-format">Save original</button>
+          </div>
+        </div>
+      </template>
 
-    <dialog class="ii-viewer" aria-labelledby="ii-viewer-title">
-      <header class="ii-panel-header">
-        <span class="ii-panel-title" id="ii-viewer-title">Image preview</span>
-        <a target="_blank" rel="noopener" aria-label="Open image in new tab" hidden>New tab ↗</a>
-        <button type="button" data-action="close-preview" aria-label="Close preview">Close</button>
-      </header>
-      <img alt="">
-      <p role="status" hidden>This source could not be previewed.</p>
-    </dialog>
+      <dialog class="ii-viewer surface" aria-labelledby="ii-viewer-title">
+        <header class="panel-header">
+          <span class="panel-title" id="ii-viewer-title">Image preview</span>
+          <a target="_blank" rel="noopener" aria-label="Open image in new tab" hidden>New tab ↗</a>
+          <button type="button" class="quiet" data-action="close-preview" aria-label="Close preview">Close</button>
+        </header>
+        <img alt="">
+        <p role="status" hidden>This source could not be previewed.</p>
+      </dialog>
 
-    <div class="ii-toast" data-part="toast" hidden></div>
+      <div class="ii-toast surface" data-part="toast" hidden></div>
+    </div>
   `;
 
   const parts = {
@@ -750,7 +204,7 @@
   window.frameHarborImages = { setEnabled, scanForToolbar, checkToolbarSources, saveFromToolbar,
     saveOriginalUrl: url => saveImage(url, null, "original") };
 
-  function setEnabled(token) {
+  function setEnabled(token, css) {
     modeToken = token;
     const enabled = !!token;
     if (enabled === state.enabled) {
@@ -760,6 +214,11 @@
     state.enabled = enabled;
 
     if (enabled) {
+      if (!shadow.adoptedStyleSheets.length) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(css);
+        shadow.adoptedStyleSheets = [sheet];
+      }
       ensureHost();
       attachListeners();
       parts.toolbar.hidden = window !== window.top;
@@ -964,15 +423,7 @@
     if (event.target.id === "ii-format" && state.pinnedSelection) {
       state.pinnedSelection.selectedFormat = event.target.value;
       refreshDetailSaveControls();
-      return;
     }
-
-    const select = event.target.closest('select[data-part="save-choice"]');
-    if (!select) {
-      return;
-    }
-
-    updateSaveControlLabel(select.closest(".ii-save-menu"));
   }
 
   function scheduleHoverUpdate() {
@@ -1365,7 +816,7 @@
 
     const top = el("div", "ii-section");
     const count = results.length === MAX_SCAN_ITEMS ? `${MAX_SCAN_ITEMS}+` : String(results.length);
-    top.append(el("div", "ii-section-title", `${count} found`));
+    top.append(el("div", "field-label", `${count} found`));
     parts.panelBody.append(top);
 
     if (!results.length) {
@@ -1376,7 +827,7 @@
 
     const list = el("div", "ii-list");
     for (const item of results) {
-      const row = el("div", "ii-list-item");
+      const row = el("div", "ii-list-item surface");
       const img = document.createElement("img");
       img.src = item.url;
       img.alt = "";
@@ -1386,8 +837,9 @@
         el("div", "ii-candidate-title", dimensionLabel(item.naturalWidth, item.naturalHeight)),
         el("div", "ii-candidate-subtitle", hostLabel(item.url))
       );
-      const actions = el("div", "ii-row-actions");
+      const actions = el("div", "ii-row-actions action-row");
       const details = actionButton("Details", "details-scan");
+      details.className = "quiet";
       details.dataset.id = item.id;
       actions.append(details, saveControl("save-scan-choice", item.id, item));
       row.append(img, text, actions);
@@ -1986,16 +1438,16 @@
     const min = Math.min(width, height);
 
     if (max >= 7680 || min >= 4320) {
-      return badge("8K", "ii-res-8k");
+      return badge("8K");
     }
     if (max >= 3840 || min >= 2160) {
-      return badge("4K", "ii-res-4k");
+      return badge("4K");
     }
     if (max >= 2560 || min >= 1440) {
-      return badge("QHD", "ii-res-qhd");
+      return badge("QHD");
     }
     if (max >= 1920 || min >= 1080) {
-      return badge("FHD", "ii-res-fhd");
+      return badge("FHD");
     }
     return badge("Below FHD");
   }
@@ -2006,8 +1458,8 @@
     return wrapper;
   }
 
-  function badge(text, extraClass = "") {
-    return el("span", `ii-badge ${extraClass}`.trim(), text || "Unknown");
+  function badge(text) {
+    return el("span", "badge", text || "Unknown");
   }
 
   function actionButton(text, action) {
@@ -2026,9 +1478,7 @@
     if (id) {
       button.dataset.id = id;
     }
-    const label = el("span", "", "SAVE");
-    label.dataset.part = "save-label";
-    button.append(label);
+    button.textContent = "Save";
 
     const select = document.createElement("select");
     select.dataset.part = "save-choice";
@@ -2046,17 +1496,6 @@
     const wrapper = button.closest(".ii-save-menu");
     const select = wrapper ? wrapper.querySelector('select[data-part="save-choice"]') : null;
     return select ? select.value : "original";
-  }
-
-  function updateSaveControlLabel(wrapper) {
-    if (!wrapper) {
-      return;
-    }
-
-    const label = wrapper.querySelector('[data-part="save-label"]');
-    if (label) {
-      label.textContent = "SAVE";
-    }
   }
 
   function refreshDetailSaveControls() {

@@ -1,48 +1,42 @@
 // Chrome runs this function in each accessible document's isolated world.
-export function startPicker(settings) {
+export function startPicker(settings, css) {
   globalThis.vidEoEndPick?.();
   const token = settings.token || settings, inspecting = settings.mode === "inspect";
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };
   const overlay = document.createElement("div");
   overlay.dataset.frameharborPicker = inspecting ? "inspect" : "quick";
-  overlay.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important";
   const shadow = overlay.attachShadow({ mode: "open" });
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  shadow.adoptedStyleSheets = [sheet];
   const element = (tag, parent, text = "") => {
     const el = document.createElement(tag);
     el.textContent = text; parent.append(el); return el;
   };
-  element("style", shadow, `
-    :host { color-scheme:dark; } * { box-sizing:border-box; }
-    [hidden] { display:none!important; }
-    .outline { position:fixed; border:3px solid #85e5a4; background:#24593a22; border-radius:4px; }
-    .hint,.panel,.hover { position:fixed; color:#edf6ef; background:#18372e; border:1px solid #668d79;
-      border-radius:8px; padding:7px 10px; font:13px/1.4 system-ui,sans-serif; box-shadow:0 3px 12px #0004; }
-    .hint { top:8px; left:50%; transform:translateX(-50%); width:max-content; max-width:95vw; }
-    .hover { left:8px; bottom:8px; max-width:95vw; overflow-wrap:anywhere; }
-    .panel { right:8px; bottom:8px; width:min(305px,calc(100vw - 16px)); max-height:calc(100vh - 16px);
-      overflow:auto; pointer-events:auto; background:#132b24; }
-    h2,p { margin:0 0 5px; overflow-wrap:anywhere; } h2 { font-size:15px; }
-    p { color:#c1d6c7; } select { max-width:100%; width:100%; margin:1px 0 5px; }
-    .actions { display:flex; flex-wrap:wrap; gap:4px; } button,select { font:inherit; padding:3px 6px; border-radius:4px; }
-    button { cursor:pointer; color:#152e23; background:#d3ecd7; border:1px solid #99bda3; }
-    :focus-visible { outline:2px solid #ffd188; }
-  `);
-  const box = element("div", shadow); box.className = "outline"; box.hidden = true;
-  const hover = element("div", shadow); hover.className = "hover"; hover.hidden = true;
+  const root = element("div", shadow);
+  root.className = "fh-inspector";
+  const box = element("div", root); box.className = "video-outline"; box.hidden = true;
+  const hover = element("div", root); hover.className = "video-hover inspector-hover surface"; hover.hidden = true;
   if (self === top) {
-    const hint = element("div", shadow, inspecting ? "FrameHarbor · Click a video to inspect it · Esc to close" :
-      "FrameHarbor · Click a player to see its downloads · Esc to cancel");
-    hint.className = "hint";
+    const bar = element("div", root); bar.className = "inspector-bar surface";
+    element("span", bar, "FrameHarbor Videos").className = "inspector-brand";
+    element("span", bar, inspecting ? "Click a video to inspect · Esc to close" :
+      "Click a player for downloads · Esc to cancel").className = "inspector-hint";
   }
-  const panel = element("section", shadow); panel.className = "panel"; panel.hidden = true;
+  const panel = element("section", root); panel.className = "inspector-panel surface"; panel.hidden = true;
   panel.setAttribute("aria-label", "Video inspector");
-  const heading = element("h2", panel), metadata = element("p", panel);
-  const quality = element("select", panel); quality.setAttribute("aria-label", "Video source");
-  const actions = element("div", panel); actions.className = "actions";
-  const save = element("button", actions, "Download"), more = element("button", actions, "Download options"),
-    close = element("button", actions, "Close");
-  const status = element("p", panel); status.setAttribute("role", "status");
+  const header = element("header", panel); header.className = "panel-header";
+  const heading = element("h2", header); heading.className = "panel-title";
+  const close = element("button", header, "Close"); close.className = "quiet";
+  const body = element("div", panel); body.className = "panel-body";
+  const metadata = element("p", body); metadata.className = "video-meta";
+  const label = element("label", body, "Video source"); label.className = "field-label video-field";
+  const quality = element("select", label); quality.className = "video-source";
+  quality.setAttribute("aria-label", "Video source");
+  const actions = element("div", body); actions.className = "action-row";
+  const save = element("button", actions, "Download"), more = element("button", actions, "Download options");
+  const status = element("p", body); status.className = "video-status"; status.setAttribute("role", "status");
   document.documentElement.append(overlay);
   let pinned, sourceObserver, revision = 0, sources = [], saving = false;
   const videoOf = player => player?.matches("video") ? player : player?.querySelector("video");
@@ -77,6 +71,7 @@ export function startPicker(settings) {
   const request = (action, fields = {}) => chrome.runtime.sendMessage({ action, token, playerId: vidEoPlayers.id(pinned), ...fields });
   function updateSave() {
     save.hidden = !sources.find(s => s.url === quality.value)?.downloadable;
+    more.classList.toggle("quiet", !save.hidden);
     save.disabled = saving;
   }
   async function refresh() {

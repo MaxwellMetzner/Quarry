@@ -24,9 +24,9 @@
       <button id="play" class="quiet" hidden>Play &amp; scan</button></div></details>
     <button id="clear" class="text-button" hidden>Clear selection</button>
     <p id="selection" hidden></p>
-    <p id="status" role="status">Scanning this page…</p>
-    <div id="results"></div>
-    <p id="notice" role="status" hidden></p>
+    <p id="status" class="scan-status" role="status">Scanning this page…</p>
+    <div id="results" class="media-results"></div>
+    <p id="notice" class="scan-notice surface" role="status" hidden></p>
     <button id="cookie-retry" class="quiet" hidden></button>
     <a id="open-embed" target="_blank" rel="noopener noreferrer" hidden>Open the player page to sign in</a>
     <details id="helper-settings"><summary>yt-dlp setup</summary>
@@ -37,10 +37,10 @@
       <code>python -m pip install -U yt-dlp</code><code id="install"></code></div>
     </section>
     <section id="image-panel" aria-label="Images" hidden>
-      <div class="image-tools"><label>Save as <select id="image-format"><option value="original">Original</option></select></label></div>
-      <p id="image-status" role="status"></p>
-      <div id="image-results"></div>
-      <p id="image-notice" role="status" hidden></p>
+      <label class="scan-setting">Save as <select id="image-format"><option value="original">Original</option></select></label>
+      <p id="image-status" class="scan-status" role="status"></p>
+      <div id="image-results" class="media-results"></div>
+      <p id="image-notice" class="scan-notice surface" role="status" hidden></p>
     </section>
   </main>
   <footer class="controls"><span id="video-footer"><button class="text-button" id="extractor" hidden>Find with yt-dlp</button></span>

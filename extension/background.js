@@ -5,6 +5,7 @@ import { installInFrames, runInFrames as inject } from "./frames.js";
 import { registerImageActions, setImageMode } from "./images/actions.js";
 import { lockKey } from "./sessions.js";
 import { startPicker } from "./picker.js";
+import { inspectorStyles } from "./inspector-styles.js";
 import { inspectedVideo } from "./video-inspector.js";
 import { watchFrame } from "./watch.js";
 
@@ -52,7 +53,8 @@ function addWatchResult(watch, url) {
 }
 async function installMode(tabId, func, token, documentIds) {
   const ids = await installInFrames(tabId, "frame-players.js", documentIds);
-  await inject(tabId, func, [token], ids);
+  const args = func === startPicker ? [token, await inspectorStyles()] : [token];
+  await inject(tabId, func, args, ids);
 }
 const endPicker = () => globalThis.vidEoEndPick?.();
 const endWatch = () => globalThis.vidEoStopWatch?.();
