@@ -1,7 +1,7 @@
 (() => {
   if (window.frameHarborImages) return;
 
-  const ROOT_ID = "frameharbor-image-inspector";
+  const ROOT_ID = "quarry-image-inspector";
   const MAX_SCAN_ITEMS = 80;
   const MAX_BACKGROUND_SCAN_NODES = 2500;
   const MAX_HIGHER_QUALITY_PROBES = 6;
@@ -40,7 +40,7 @@
   shadow.innerHTML = `
     <div class="fh-inspector">
       <div class="inspector-bar surface" data-part="toolbar" hidden>
-        <span class="inspector-brand">FrameHarbor Images</span>
+        <span class="inspector-brand">Quarry Images</span>
         <button type="button" class="quiet" data-action="scan">Scan page</button>
         <button type="button" class="quiet" data-action="disable">Close</button>
       </div>
@@ -49,7 +49,7 @@
 
       <section class="inspector-panel surface" aria-label="Image inspector" data-part="panel" hidden>
         <header class="panel-header">
-          <div class="panel-title" data-part="panel-title">FrameHarbor Images</div>
+          <div class="panel-title" data-part="panel-title">Quarry Images</div>
           <button type="button" class="quiet" data-action="close-panel">Close</button>
         </header>
         <div class="panel-body" data-part="panel-body"></div>
@@ -1354,7 +1354,7 @@
       selection.discoveryStatus = `${added} larger source(s) found.${failed ? ` ${failed} probe(s) failed or timed out.` : ""}`;
     })().catch((error) => {
       selection.discoveryStatus = `Larger-image search failed: ${error.message}`;
-      console.warn("FrameHarbor Images larger-image search failed:", error);
+      console.warn("Quarry Images larger-image search failed:", error);
     }).finally(() => {
       rerenderIfVisible(selection);
     });

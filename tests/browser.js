@@ -222,7 +222,7 @@ try {
   await page.goto(scannedPage);
   await page.waitForFunction(() => document.querySelector("#local").videoWidth > 0);
   let popup = await toolbar(page, worker);
-  await page.locator('[data-frameharbor-picker="inspect"]').waitFor({ state: "attached" });
+  await page.locator('[data-quarry-picker="inspect"]').waitFor({ state: "attached" });
   assert.equal(await popup("document.querySelectorAll('#results article').length"), 0);
   assert.ok(!requests.includes("/fragment.m3u8"), "opening the toolbar does not fetch linked manifests");
   await scanPage(popup);

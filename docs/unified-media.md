@@ -1,6 +1,6 @@
 # One Chrome extension for images and video
 
-FrameHarbor 2.0 implements the combined toolbar, frame-aware image inspector, shared downloads, and conversion described here. The original feasibility study follows. [Current installation and usage](../README.md)
+Quarry 2.0 implements the combined toolbar, frame-aware image inspector, shared downloads, and conversion described here. The original feasibility study follows. [Current installation and usage](../README.md)
 
 **Build on the existing VidEO extension ID.** Give the toolbar an **Images** view and a **Videos** view, with one **Downloads** history. Keep ImageInspector’s in-page image workflow available through its keyboard shortcut and context menu. An image-only user can scan, save originals, and convert images entirely in Chrome.
 

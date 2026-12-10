@@ -1,7 +1,7 @@
 import { compareCandidates, formatBytes, formatDuration } from "./catalog.js";
 
 export function helperSetupError(message) {
-  return /native messaging host|native host|specified native|could not establish connection|unrecognized.*request|update the (?:VidEO|FrameHarbor) helper/i.test(message);
+  return /native messaging host|native host|specified native|could not establish connection|unrecognized.*request|update the (?:VidEO|Quarry) helper/i.test(message);
 }
 
 export function preferredCaption(video, preferences) {

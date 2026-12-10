@@ -15,16 +15,16 @@ async function checkImageAddress(url, frameUrl) {
     throw new Error("Choose an image from this page.");
   }
   if (address.protocol === "file:" && !await chrome.extension.isAllowedFileSchemeAccess()) {
-    throw new Error("Enable Allow access to file URLs in FrameHarbor’s extension details.");
+    throw new Error("Enable Allow access to file URLs in Quarry’s extension details.");
   }
 }
 
 export function registerImageActions(toggle) {
   chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.removeAll(() => {
-      chrome.contextMenus.create({ id: "inspect-images", title: "Inspect images with FrameHarbor",
+      chrome.contextMenus.create({ id: "inspect-images", title: "Inspect images with Quarry",
         contexts: ["page", "image", "video"], documentUrlPatterns: ["http://*/*", "https://*/*", "file:///*"] });
-      chrome.contextMenus.create({ id: "save-image", title: "Save original image with FrameHarbor", contexts: ["image"],
+      chrome.contextMenus.create({ id: "save-image", title: "Save original image with Quarry", contexts: ["image"],
         documentUrlPatterns: ["http://*/*", "https://*/*", "file:///*"] });
     });
   });

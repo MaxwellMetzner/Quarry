@@ -184,7 +184,7 @@ async function nativeDownload(authenticated = false) {
     const missing = /native messaging host|native host|access to the specified native/i.test(error.message);
     if (job.state !== "new") await persist({ state: "paused" });
     $("setup").hidden = !missing;
-    status(job.variantUrl && /unrecognized/i.test(error.message) ? "Update the local FrameHarbor helper to download this quality." : error.message);
+    status(job.variantUrl && /unrecognized/i.test(error.message) ? "Update the local Quarry helper to download this quality." : error.message);
   } finally { port?.disconnect(); port = null; busy = false; controls(); }
 }
 

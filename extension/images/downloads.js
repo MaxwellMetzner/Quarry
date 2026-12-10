@@ -3,7 +3,7 @@ import { downloadFile } from "../downloads.js";
 import { safeName } from "../catalog.js";
 
 const OFFSCREEN_DOCUMENT = "images/offscreen.html";
-const DOWNLOAD_DIR = "FrameHarbor";
+const DOWNLOAD_DIR = "Quarry";
 const SUPPORTED_CONVERSIONS = new Set(["webp", "png", "jpg", "bmp", "ico", "avif"]);
 
 const extensionsByMime = new Map(Object.entries({

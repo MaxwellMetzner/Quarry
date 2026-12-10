@@ -5,7 +5,7 @@ export function startPicker(settings, css) {
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };
   const overlay = document.createElement("div");
-  overlay.dataset.frameharborPicker = inspecting ? "inspect" : "quick";
+  overlay.dataset.quarryPicker = inspecting ? "inspect" : "quick";
   const shadow = overlay.attachShadow({ mode: "open" });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
@@ -20,7 +20,7 @@ export function startPicker(settings, css) {
   const hover = element("div", root); hover.className = "video-hover inspector-hover surface"; hover.hidden = true;
   if (self === top) {
     const bar = element("div", root); bar.className = "inspector-bar surface";
-    element("span", bar, "FrameHarbor Videos").className = "inspector-brand";
+    element("span", bar, "Quarry Videos").className = "inspector-brand";
     element("span", bar, inspecting ? "Click a video to inspect · Esc to close" :
       "Click a player for downloads · Esc to cancel").className = "inspector-hint";
   }

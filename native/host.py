@@ -319,7 +319,7 @@ def main():
                 threading.Thread(target=listen, daemon=True).start()
                 download(request, Path.home() / "Downloads" / "VidEO", paused, report)
             else:
-                raise ValueError("Unrecognized FrameHarbor request.")
+                raise ValueError("Unrecognized Quarry request.")
     except Exception as error:
         message = re.sub(r"\x1b\[[0-9;]*m", "", str(error))[:1000]
         if auth_required(str(error)):

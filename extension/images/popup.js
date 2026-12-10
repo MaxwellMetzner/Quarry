@@ -86,9 +86,9 @@ export async function scanImages(tab) {
   $("rescan").disabled = true;
   status.textContent = "Scanning for images…";
   try {
-    if (!/^(https?|file):/.test(tab?.url)) throw new Error("Open a website to scan for images. For a local file, enable Allow access to file URLs in FrameHarbor’s extension details.");
+    if (!/^(https?|file):/.test(tab?.url)) throw new Error("Open a website to scan for images. For a local file, enable Allow access to file URLs in Quarry’s extension details.");
     if (tab.url.startsWith("file:") && !await chrome.extension.isAllowedFileSchemeAccess()) {
-      throw new Error("Enable Allow access to file URLs in FrameHarbor’s Chrome extension details, then scan again.");
+      throw new Error("Enable Allow access to file URLs in Quarry’s Chrome extension details, then scan again.");
     }
     const ids = await installInFrames(tab.id, "images/inspector.js");
     if (current !== generation) return;

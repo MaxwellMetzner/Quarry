@@ -43,7 +43,7 @@ async function refresh() {
     previous = signature;
     const focus = document.activeElement?.dataset.action;
     list.replaceChildren();
-    if (!rows.length) status.textContent = selected === "all" ? "Your FrameHarbor downloads will appear here." : "No " + selected + " downloads yet.";
+    if (!rows.length) status.textContent = selected === "all" ? "Your Quarry downloads will appear here." : "No " + selected + " downloads yet.";
     else status.textContent = "";
     for (const { key, item, direct, open } of rows) {
       const card = document.createElement("article"), title = document.createElement("h2");

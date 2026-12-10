@@ -446,7 +446,7 @@ async function showView(next, persist = true, arm = true) {
     if (revision !== viewRevision) return;
     const local = tab?.url?.startsWith("file:");
     if (local && images) {
-      if (!await chrome.extension.isAllowedFileSchemeAccess()) throw new Error("Enable Allow access to file URLs in FrameHarbor’s extension details to inspect this file.");
+      if (!await chrome.extension.isAllowedFileSchemeAccess()) throw new Error("Enable Allow access to file URLs in Quarry’s extension details to inspect this file.");
     } else if (!/^https?:/.test(tab?.url || "")) {
       throw new Error(local ? "Choose Images to inspect local files." : "Open a website to select media or scan a page.");
     }
