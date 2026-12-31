@@ -196,3 +196,29 @@ test("offer cookie retry for the requested source origin", () => {
     "https://someone@video.example/watch", "data:text/html,ok"]) assert.equal(cookieSite(page, url), "");
   assert.equal(cookieSite("http://video.example", "http://video.example"), "");
 });
+
+test("group per-quality playlists from a player config into one result led by the highest quality", () => {
+  const cdn = "https://cdn.test/hls/videos/2023/123/";
+  const row = (height, url, extra = {}) => ({ kind: "hls", url: cdn + url + "/master.m3u8?hash=" + height, documentId: "doc",
+    title: "Clip", duration: 912, height, size: height * 1000, estimated: true, source: "Player config", ...extra });
+  const groups = groupCandidates([
+    row(720, "720P_4000K_123.mp4", { source: "Network", playing: true, likelyPlayer: true, area: 640 * 360 }),
+    row(1080, "1080P_4000K_123.mp4"), row(480, "480P_2000K_123.mp4"),
+    row(720, "720P_4000K_123.mp4", { url: cdn + "720P_4000K_123.mp4/master.m3u8?hash=other" }),
+    { kind: "hls", url: "https://cdn.test/hls/videos/2023/999/720P_4000K_999.mp4/master.m3u8", documentId: "doc",
+      title: "Related clip", duration: 30, height: 720, source: "Player config" }
+  ]);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups[0].options.map(o => o.height), [1080, 720, 480]);
+  assert.ok(groups[0].options.every(o => o.playing && o.likelyPlayer));
+  assert.equal(recommendationReason(groups[0].options[0], groups[1].options[0]), "Likely stream for the visible player");
+});
+
+test("merge same-title renditions only when their URLs differ just by quality", () => {
+  const row = (url, height) => ({ kind: "hls", url, documentId: "doc", title: "Episode", duration: 600, height, source: "Player config" });
+  const variants = groupCandidates([row("https://cdn.test/v/abc/720/index.m3u8", 720), row("https://cdn.test/v/abc/1080/index.m3u8", 1080)]);
+  assert.deepEqual(variants.map(g => g.options.map(o => o.height)), [[1080, 720]]);
+  const unrelated = groupCandidates([row("https://cdn.test/v/abc/720/index.m3u8", 720), row("https://cdn.test/v/xyz/720/index.m3u8", 720),
+    row("https://other.test/v/abc/1080/index.m3u8", 1080)]);
+  assert.equal(unrelated.length, 3);
+});

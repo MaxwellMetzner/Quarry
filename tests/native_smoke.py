@@ -12,10 +12,14 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 from uuid import uuid4
 
 
 def main():
+    os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     host = Path(__file__).resolve().parents[1] / "native" / "host.py"
     adapter = runpy.run_path(str(host))
     assert adapter["auth_required"]("Sign in to view this video")
@@ -109,8 +113,9 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         request = {"action": "download", "id": str(uuid4()), "url": f"http://127.0.0.1:{server.server_port}/test.mp4"}
 
-        def run(pause, allow_auth=False):
-            env = dict(os.environ, USERPROFILE=temp, HOME=temp, NO_PROXY="127.0.0.1,localhost",
+        def run(pause, allow_auth=False, fallback=False):
+            env = dict(os.environ, USERPROFILE=temp, HOME=temp, LOCALAPPDATA=str(root / "AppData"),
+                       XDG_CACHE_HOME=str(root / "cache"), NO_PROXY="127.0.0.1,localhost",
                        PATH=str(binary_dir) + os.pathsep + os.environ["PATH"])
             proc = subprocess.Popen([sys.executable, "-u", str(host)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 
@@ -119,6 +124,7 @@ def main():
                 proc.stdin.write(struct.pack("=I", len(message)) + message)
                 proc.stdin.flush()
 
+            saved = None
             try:
                 send(request)
                 while True:
@@ -132,7 +138,37 @@ def main():
                         return message
                     if message["type"] == "progress":
                         stages.append(message.get("stage"))
-                    if message["type"] in ("paused", "done", "video", "setup"):
+                    if message["type"] == "ready":
+                        assert all(request["id"] not in f["name"] for f in message["files"])
+                        if fallback:
+                            send({"action": "fallback"})
+                            continue
+                        # Stand in for chrome.downloads fetching the loopback URL.
+                        downloads = root / "Downloads"
+                        downloads.mkdir(exist_ok=True)
+                        saved = []
+                        for f in message["files"]:
+                            assert urlsplit(f["url"]).hostname == "127.0.0.1"
+                            forged = f["url"].replace(urlsplit(f["url"]).path.split("/")[1], "wrong-token")
+                            try:
+                                urlopen(forged, timeout=10)
+                            except HTTPError as error:
+                                assert error.code == 404
+                            else:
+                                raise AssertionError("Delivery must require the one-time token")
+                            target = downloads / f["name"]
+                            with urlopen(f["url"], timeout=30) as response:
+                                target.write_bytes(response.read())
+                            assert target.stat().st_size == f["size"]
+                            saved.append(target)
+                        send({"action": "delivered"})
+                        continue
+                    if message["type"] == "done":
+                        if saved:
+                            message["filename"] = str(saved[0])
+                        assert not any((root / "AppData" / "Quarry" / "Staging").glob(request["id"])), "Staging was not cleaned up"
+                        return message
+                    if message["type"] in ("paused", "video", "setup", "discarded"):
                         return message
                     if pause and message["message"].startswith("Downloaded"):
                         time.sleep(.12)
@@ -187,7 +223,7 @@ def main():
             accessed.clear()
             stages.clear()
             movie = Path(run(False)["filename"])
-            sidecar, = movie.parent.glob("*" + request["id"] + "*.fr.vtt")
+            sidecar, = [p for p in movie.parent.iterdir() if p.name.startswith(movie.stem) and p.name.endswith(".fr.vtt")]
             assert "Fixture caption" in sidecar.read_text(encoding="utf-8")
             assert "/dash/spanish0.ts" in accessed and "/dash/audio0.ts" not in accessed
             assert "/dash/low0.ts" in accessed and "/dash/high0.ts" not in accessed
@@ -197,9 +233,17 @@ def main():
             assert run(False, allow_auth=True)["type"] == "auth_required"
             request["cookies"] = [{"name": "session", "value": "fixture", "path": "/", "secure": False},
                                  {"name": "other", "value": "wrong-path", "path": "/elsewhere", "secure": False}]
-            signed = run(False)
+            signed = run(False, fallback=True)
+            assert Path(signed["filename"]).parent == root / "Downloads"
             assert Path(signed["filename"]).read_bytes() == data
-            print("Passed anonymous authentication failure and signed-in retry with path-scoped cookies")
+            print("Passed anonymous authentication failure, signed-in retry with path-scoped cookies, and Downloads fallback")
+            request = dict(action="download", id=str(uuid4()), url=base + "/test.mp4")
+            assert run(True)["type"] == "paused"
+            assert any((root / "AppData" / "Quarry" / "Staging" / request["id"]).iterdir())
+            request["action"] = "discard"
+            assert run(False)["type"] == "discarded"
+            assert not (root / "AppData" / "Quarry" / "Staging" / request["id"]).exists()
+            print("Passed discarding a paused helper download")
         finally:
             server.shutdown()
             server.server_close()

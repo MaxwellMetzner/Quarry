@@ -17,6 +17,7 @@
   </div>
   <main>
     <div class="heading"><h1 id="media-heading">Select a video</h1><button class="text-button" id="stop-inspector" hidden>Close inspector</button></div>
+    <progress id="scan-progress" aria-label="Scanning for media" hidden></progress>
     <section id="video-panel" aria-label="Videos">
     <p id="status" class="scan-status" role="status"></p>
     <details class="player-tools" id="tools" hidden><summary>Player tools</summary><div class="scan-actions">
@@ -38,6 +39,11 @@
       <p id="image-notice" class="scan-notice surface" role="status" hidden></p>
     </section>
   </main>
+  <dialog id="image-preview" class="surface" aria-labelledby="preview-title">
+    <div class="heading"><h2 id="preview-title"></h2><button class="quiet" id="close-preview">Close preview</button></div>
+    <img alt="" referrerpolicy="no-referrer">
+    <p class="scan-status" role="status" hidden>This source could not be previewed.</p>
+  </dialog>
   <footer class="controls"><span id="video-footer"><button class="text-button" id="extractor" hidden>Find with yt-dlp</button></span>
     <nav class="controls" aria-label="Quarry pages"><a href="settings.html" target="_blank">Settings</a>
       <a href="history.html" target="_blank">Downloads</a></nav></footer>

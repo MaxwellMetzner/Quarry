@@ -221,10 +221,64 @@ export function groupCandidates(items) {
         separate: v.separate, audioUrls: v.audioUrls || [] });
     }
   }
-  for (const group of groups.values()) {
+  const merged = mergeRenditions([...groups.values()]);
+  for (const group of merged) {
     const playing = group.options.some(o => o.playing);
+    const likelyPlayer = group.options.some(o => o.likelyPlayer);
+    const area = Math.max(0, ...group.options.map(o => o.area || 0));
+    const match = group.options.map(o => o.match).sort((a, b) => (matchRank[b] || 0) - (matchRank[a] || 0))[0];
     const variantUrls = new Set(group.options.map(o => o.variantUrl).filter(Boolean));
-    group.options = group.options.filter(o => o.variantUrl || !variantUrls.has(o.url)).map(o => ({ ...o, playing })).sort(compareCandidates);
+    const seen = new Map();
+    group.options = group.options.filter(o => o.variantUrl || !variantUrls.has(o.url))
+      .map(o => ({ ...o, playing, likelyPlayer, match, area })).sort(compareCandidates)
+      .filter(o => {
+        // Sites often list the same rendition under several signed playlist URLs.
+        if (!o.height || !["hls", "dash"].includes(o.kind)) return true;
+        const key = JSON.stringify([o.kind, o.height, !!o.separate]);
+        if (seen.has(key) && seen.get(key) !== o.url) return false;
+        seen.set(key, o.url);
+        return true;
+      });
   }
-  return [...groups.values()].sort((a, b) => compareCandidates(a.options[0], b.options[0]));
+  return merged.sort((a, b) => compareCandidates(a.options[0], b.options[0]));
+}
+
+const matchRank = { selected: 3, likely: 2, possible: 1 };
+
+// Strip quality markers so 1080P_4000K_123.mp4 and 720P_2000K_123.mp4 compare equal.
+function renditionPath(raw) {
+  const url = new URL(raw);
+  return url.hostname + url.pathname.toLowerCase().replace(/\d{3,4}p|\d+k(?:bps)?|\d{3,4}x\d{3,4}/g, "#");
+}
+
+// Same host and path, except for segments that each name a quality such as /720/ or /hd_1080/.
+const qualitySegment = /(?:^|\D)(?:144|240|360|480|540|576|720|1080|1440|2160)(?:p|\D|$)|\d+k(?:bps)?(?:\D|$)/;
+function qualityVariantPaths(a, b) {
+  const x = new URL(a), y = new URL(b);
+  if (x.hostname !== y.hostname) return false;
+  const p = x.pathname.toLowerCase().split("/"), q = y.pathname.toLowerCase().split("/");
+  return p.length === q.length && p.some((s, i) => s !== q[i]) &&
+    p.every((s, i) => s === q[i] || (qualitySegment.test(s) && qualitySegment.test(q[i])));
+}
+
+// Player configs often declare one playlist per quality instead of a master playlist.
+function mergeRenditions(groups) {
+  const streams = g => g.options.length && g.options.every(o => ["hls", "dash"].includes(o.kind));
+  const sameVideo = (a, b) => {
+    const x = a.options[0], y = b.options[0];
+    if (x.documentId !== y.documentId) return false;
+    if (x.playerId && y.playerId && x.playerId !== y.playerId) return false;
+    if (renditionPath(x.url) === renditionPath(y.url)) return true;
+    // A matching title and running time alone can't tell two uploads apart; the URLs must also differ only by quality.
+    return x.duration > 0 && Math.abs(x.duration - y.duration) <= 1 && !!x.title && x.title === y.title &&
+      qualityVariantPaths(x.url, y.url);
+  };
+  const result = [];
+  for (const group of groups) {
+    const target = streams(group) && result.find(other => streams(other) && sameVideo(other, group));
+    if (!target) { result.push(group); continue; }
+    target.options.push(...group.options);
+    if (group.options[0].playerId && !target.options[0].playerId) target.key = group.key;
+  }
+  return result;
 }

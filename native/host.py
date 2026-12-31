@@ -1,10 +1,11 @@
-"""Chrome native messaging adapter for one resumable yt-dlp download."""
+"""Chrome native messaging adapter for one resumable yt-dlp download, delivered through Chrome."""
 
 import contextlib
 from http.cookiejar import Cookie, DefaultCookiePolicy
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import struct
@@ -178,12 +179,113 @@ def inspect_video(request):
     }
 
 
-def download(request, directory, paused, report):
+def staging_root():
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "Quarry" / "Staging"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "Quarry" / "Staging"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "quarry" / "staging"
+
+
+def staging_dir(request):
+    return staging_root() / str(UUID(request["id"]))
+
+
+def discard(request):
+    shutil.rmtree(staging_dir(request), ignore_errors=True)
+    return {"type": "discarded"}
+
+
+def staged_files(directory):
+    manifest = directory / "complete.json"
+    if not manifest.is_file():
+        return None
+    names = json.loads(manifest.read_text(encoding="utf-8"))
+    files = [directory / name for name in names if (directory / name).is_file()]
+    return files or None
+
+
+def delivered_name(path, job_id):
+    return path.name.replace(" [" + job_id + "]", "").replace("[" + job_id + "]", "") or "video" + path.suffix
+
+
+def unique_destination(folder, name):
+    candidate = folder / name
+    stem, suffix, number = candidate.stem, candidate.suffix, 1
+    while candidate.exists():
+        candidate = folder / f"{stem} ({number}){suffix}"
+        number += 1
+    return candidate
+
+
+def deliver(files, job_id, downloads, control, report):
+    """Serve finished files once on loopback so Chrome saves them and lists them in its downloads."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import secrets
+    from urllib.parse import quote
+
+    token = secrets.token_urlsafe(24)
+    names = [delivered_name(path, job_id) for path in files]
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            parts = self.path.split("/")
+            if len(parts) != 4 or parts[1] != token or not parts[2].isdigit() or int(parts[2]) >= len(files):
+                self.send_error(404)
+                return
+            path = files[int(parts[2])]
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(path.stat().st_size))
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(names[int(parts[2])]))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                with open(path, "rb") as source:
+                    shutil.copyfileobj(source, self.wfile, 1024 * 1024)
+            except OSError:
+                pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}/{token}/"
+        report(type="ready", files=[{"url": base + str(i) + "/" + quote(name), "name": name, "size": path.stat().st_size}
+                                    for i, (path, name) in enumerate(zip(files, names))])
+        action = control.get()
+    finally:
+        server.shutdown()
+        server.server_close()
+    if action == "delivered":
+        shutil.rmtree(files[0].parent, ignore_errors=True)
+        report(type="done", delivered=True)
+    elif action == "fallback":
+        downloads.mkdir(parents=True, exist_ok=True)
+        moved = []
+        for path, name in zip(files, names):
+            destination = unique_destination(downloads, name)
+            shutil.move(str(path), destination)
+            moved.append(str(destination.resolve()))
+        shutil.rmtree(files[0].parent, ignore_errors=True)
+        report(type="done", filename=moved[0])
+    else:
+        report(type="paused")
+
+
+def download(request, downloads, paused, control, report):
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadCancelled
 
     job_id = str(UUID(request["id"]))
     url = source_url(request)
+    directory = staging_dir(request)
+    finished = staged_files(directory)
+    if finished:
+        deliver(finished, job_id, downloads, control, report)
+        return
 
     last_update = 0
     last_track = None
@@ -230,13 +332,14 @@ def download(request, directory, paused, report):
     caption = request.get("caption")
     if caption and (not isinstance(caption, dict) or not re.fullmatch(r"[\w.-]{1,64}", caption.get("language", ""))):
         raise ValueError("Invalid caption track.")
-    legacy = directory / "VidEO"
-    if legacy.is_dir():
-        for part in legacy.glob("*[" + job_id + "]*"):
-            destination = directory / part.name
-            if not destination.exists():
-                part.replace(destination)
+    # Earlier helper versions wrote partial files straight into Downloads.
     directory.mkdir(parents=True, exist_ok=True)
+    for legacy in (downloads / "VidEO", downloads):
+        if legacy.is_dir():
+            for part in legacy.glob("*[[]" + job_id + "[]]*"):
+                destination = directory / part.name
+                if part.is_file() and not destination.exists():
+                    shutil.move(str(part), destination)
     options = {
         "paths": {"home": str(directory)},
         "outtmpl": "%(title).100B [%(id).60B] [" + job_id + "].%(ext)s",
@@ -283,7 +386,11 @@ def download(request, directory, paused, report):
         raise
     if not saved:
         raise ValueError("No completed, downloadable video was found.")
-    report(type="done", filename=str(Path(saved[-1]).resolve()))
+    main_file = Path(saved[-1]).resolve()
+    extras = sorted(p for p in directory.iterdir() if p.is_file() and p.resolve() != main_file
+                    and job_id in p.name and not p.name.endswith((".part", ".ytdl", ".json")) and ".part-Frag" not in p.name)
+    (directory / "complete.json").write_text(json.dumps([main_file.name] + [p.name for p in extras]), encoding="utf-8")
+    deliver([main_file, *extras], job_id, downloads, control, report)
 
 
 def main():
@@ -295,14 +402,22 @@ def main():
     reader = os.fdopen(os.dup(sys.stdin.fileno()), "rb", buffering=0)
     output = sys.stdout.buffer
     paused = threading.Event()
+    control = queue.Queue()
 
     def listen():
-        try:
-            message = read_message(reader)
-            if message is None or message.get("action") == "pause":
-                paused.set()
-        except (OSError, ValueError):
+        while True:
+            try:
+                message = read_message(reader)
+            except (OSError, ValueError):
+                message = None
+            action = message.get("action") if isinstance(message, dict) else None
+            if action in ("delivered", "fallback"):
+                control.put(action)
+                continue
             paused.set()
+            if message is None:
+                control.put("closed")
+                return
 
     def report(**fields):
         send(output, **fields)
@@ -321,9 +436,11 @@ def main():
                 report(**setup_status())
             elif request.get("action") == "inspect":
                 report(**inspect_video(request))
+            elif request.get("action") == "discard":
+                report(**discard(request))
             elif request.get("action") in ("download", "downloadVariant"):
                 threading.Thread(target=listen, daemon=True).start()
-                download(request, Path.home() / "Downloads", paused, report)
+                download(request, Path.home() / "Downloads", paused, control, report)
             else:
                 raise ValueError("Unrecognized Quarry request.")
     except Exception as error:

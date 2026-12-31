@@ -68,7 +68,7 @@ export function addHelperFormats(groups, lookup, hashes, preferences) {
 
 export function nativeProgress(m) {
   const stage = { extracting: "Finding formats", video: "Downloading video", audio: "Downloading audio",
-    merging: "Merging video and audio", processing: "Finishing the file" }[m.stage];
+    merging: "Merging video and audio", processing: "Finishing the file", delivering: "Saving to Chrome Downloads" }[m.stage];
   if (!stage) return m.message || "";
   return [stage, m.bytes > 0 && (formatBytes(m.bytes) + (m.total > 0 ? " of " + formatBytes(m.total) : "")),
     m.speed > 0 && formatBytes(m.speed) + "/s", Number.isFinite(m.eta) && m.eta > 0 && formatDuration(m.eta) + " left on this track"]

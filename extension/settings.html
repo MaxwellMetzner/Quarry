@@ -10,17 +10,24 @@
     <ul>
       <li><strong>Chrome</strong> saves images, direct video files, and complete player blobs to your Chrome downloads folder. No helper is needed.</li>
       <li><strong>Quarry</strong> assembles supported on-demand HLS streams in Chrome and sends the finished video to your Downloads folder. No helper is needed.</li>
-      <li><strong>yt-dlp</strong> handles site extraction, DASH, and streams that need separate audio and video tracks. It saves directly to your <strong>Downloads</strong> folder.</li>
+      <li><strong>yt-dlp</strong> handles site extraction, DASH, and streams that need separate audio and video tracks. The helper prepares the file, then Chrome saves it to your <strong>Downloads</strong> folder so it appears in Chrome's download list.</li>
     </ul>
     <p>The button on each video result shows which engine it will use. If Chrome or Quarry can't save a video, try <strong>Find with yt-dlp</strong> after setting up the helper below.</p>
   </section>
   <section aria-labelledby="helper">
     <h2 id="helper">Set up the yt-dlp helper</h2>
     <div id="windows-setup" hidden>
-      <p><strong>Windows quick setup.</strong> Open PowerShell. First run the folder command below and paste the path to the extracted Quarry folder when prompted. That folder is the one containing <samp>native</samp> and <samp>extension</samp>.</p>
-      <code id="powershell-location"></code>
-      <p>Then run this block in the same PowerShell window. It installs Python, FFmpeg, Deno, and yt-dlp, refreshes PATH, and registers this extension.</p>
+      <h3>Windows quick setup</h3>
+      <ol>
+        <li>Open PowerShell and paste the copied command. If prompted, paste the path to the Quarry folder containing <samp>native</samp> and <samp>extension</samp>.</li>
+        <li>When it says setup is complete, fully quit and reopen Chrome. Then select <strong>Test yt-dlp setup</strong> below.</li>
+      </ol>
+      <button id="copy-setup">Copy PowerShell command</button>
+      <p id="copy-report" role="status"></p>
+      <details><summary>Show command and what it installs</summary>
+      <p>Uses WinGet for missing Python, FFmpeg and Deno. Then it installs or updates yt-dlp and registers the helper for this extension ID. Nothing needs to stay open in PowerShell.</p>
       <code id="powershell-setup"></code>
+      </details>
     </div>
     <details id="manual-setup"><summary>Manual setup for Windows or other operating systems</summary><ol>
       <li>Install <a href="https://www.python.org/downloads/" target="_blank" rel="noopener noreferrer">Python 3.11 or newer</a>.

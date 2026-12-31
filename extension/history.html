@@ -1,9 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Downloads · Quarry</title><link rel="stylesheet" href="ui.css"></head>
-<body class="transfer history"><header><span class="brand"><i aria-hidden="true"></i>Quarry</span></header>
+<body class="transfer history"><header><span class="brand"><i aria-hidden="true"></i>Quarry</span>
+  <button id="chrome-downloads" class="text-button">Open Chrome Downloads</button></header>
 <main class="surface"><div class="heading"><h1>Downloads</h1>
   <select id="media-filter" aria-label="Filter downloads by media type">
     <option value="all">All media</option><option value="image">Images</option><option value="video">Videos</option>
-  </select></div><p id="status" role="status"></p><div id="list"></div></main>
+  </select></div><p class="hint">Track images and videos saved with Quarry. Every finished file, including yt-dlp videos, is saved by Chrome and also appears in Chrome Downloads.</p>
+  <p id="status" role="status"></p><div id="list"></div></main>
 <script type="module" src="history.js"></script></body></html>

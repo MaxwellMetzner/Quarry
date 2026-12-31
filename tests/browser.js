@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -46,6 +46,9 @@ async function launch() {
     ignoreDefaultArgs: ["--disable-extensions"], args: ["--load-extension=" + extension, "--disable-extensions-except=" + extension],
   });
   const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  const cdp = await context.newCDPSession(context.pages()[0]);
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: temp });
+  await cdp.detach();
   return { worker, base: worker.url().slice(0, worker.url().lastIndexOf("/")) };
 }
 
@@ -116,16 +119,25 @@ async function scanPage(popup) {
 async function verifySaved(transfer, filename, expected) {
   await transfer.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Saved to Downloads"));
   const worker = context.serviceWorkers()[0];
-  const downloaded = await poll(() => worker.evaluate(async () => {
-    const items = await chrome.downloads.search({});
-    const item = items.filter(item => item.url.startsWith("blob:chrome-extension:") && item.state === "complete")
-      .sort((a, b) => b.startTime.localeCompare(a.startTime))[0];
-    return item?.filename;
-  }), "completed Chrome download " + filename);
-  assert.equal(hash(await readFile(downloaded)), hash(expected));
+  const saved = await worker.evaluate(async id => {
+    const records = await chrome.storage.local.get(null);
+    const job = records["job:" + id];
+    const [download] = await chrome.downloads.search({ id: job.chromeId });
+    return { job, download, duplicate: !!records["direct:" + job.chromeId] };
+  }, new URL(transfer.url()).hash.slice(1));
+  assert.equal(saved.download.state, "complete");
+  assert.equal(path.basename(saved.download.filename), filename);
+  assert.equal(saved.job.filename, saved.download.filename);
+  assert.equal(saved.duplicate, false);
+  assert.equal(hash(await readFile(saved.download.filename)), hash(expected));
 }
 
 try {
+  const profile = path.join(temp, "profile", "Default");
+  await mkdir(profile, { recursive: true });
+  await writeFile(path.join(profile, "Preferences"), JSON.stringify({
+    download: { default_directory: temp, prompt_for_download: false }
+  }));
   const fixture = path.join(temp, "film.mp4");
   const generate = args => execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...args], { cwd: temp });
   generate(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15", "-f", "lavfi", "-i", "sine=frequency=330",
@@ -147,6 +159,8 @@ try {
   const segments = await Promise.all([...high.matchAll(/^part\d+\.ts/gm)].map(m => readFile(path.join(temp, m[0]))));
   const master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180\nhigh.m3u8";
   let expired = false;
+  let releaseVerification = () => {};
+  const verification = new Promise(resolve => { releaseVerification = resolve; });
   const large = Buffer.concat([film, Buffer.alloc(6 * 1024 * 1024)]);
   server = createServer(async (req, res) => {
     const url = new URL(req.url, origin), name = url.pathname;
@@ -196,10 +210,13 @@ try {
         '<AdaptationSet mimeType="video/mp4"><Representation height="720" bandwidth="1000000"/></AdaptationSet>' +
         '<AdaptationSet mimeType="audio/mp4"><Representation bandwidth="128000"/></AdaptationSet></Period></MPD>';
     } else if (/^\/part\d\.ts$/.test(name)) {
+      // Like many CDNs, refuse segments requested without the site's own Referer.
+      if (req.headers.referer !== origin + "/") { res.writeHead(404).end(); return; }
       if (expired && token === "original") { res.writeHead(403).end(); return; }
       mime = "video/mp2t"; body = Buffer.from(segments[Number(name[5])]); await delay(350);
       if (token === "different-content") body[8] ^= 255;
     } else if (name === "/login.mp4") {
+      await verification;
       res.writeHead(302, { Location: "/signin" }).end(); return;
     } else if (name === "/signin") {
       mime = "text/html"; body = "<!doctype html><title>Sign in</title>";
@@ -227,14 +244,21 @@ try {
   assert.match(await settings.locator("#pip-install").textContent(), /-m pip install -U "yt-dlp\[default,curl-cffi\]"/);
   if (await settings.evaluate(async () => (await chrome.runtime.getPlatformInfo()).os === "win")) {
     assert.equal(await settings.locator("#windows-setup").isVisible(), true);
-    const location = await settings.locator("#powershell-location").innerText();
-    const setup = await settings.locator("#powershell-setup").innerText();
-    assert.match(location, /Read-Host/);
+    const setup = await settings.locator("#powershell-setup").textContent();
+    assert.match(setup, /Read-Host/);
     assert.doesNotMatch(setup, /Documents\\Repos|Set-Location/);
     assert.match(setup, /Python\.Python\.3\.13/);
     assert.match(setup, /Gyan\.FFmpeg/);
     assert.match(setup, /DenoLand\.Deno/);
-    assert.ok(setup.endsWith("native\\install.py " + await settings.evaluate(() => chrome.runtime.id)));
+    assert.ok(setup.includes("'native\\install.py') " + await settings.evaluate(() => chrome.runtime.id)));
+    if (process.platform === "win32") {
+      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "$tokens = $errors = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$tokens, [ref]$errors); if ($errors) { $errors | Out-String | Write-Error; exit 1 }"],
+      { input: setup });
+    }
+    await settings.evaluate(() => { navigator.clipboard.writeText = async text => { window.copiedSetup = text; }; });
+    await settings.getByRole("button", { name: "Copy PowerShell command" }).click();
+    assert.equal(await settings.evaluate(() => window.copiedSetup), setup);
   }
   await settings.evaluate(() => {
     chrome.runtime.sendNativeMessage = async () => ({ type: "setup", ytDlp: "fixture-version", ffmpeg: false, ffprobe: true });
@@ -251,10 +275,15 @@ try {
   assert.equal(await popup("document.querySelectorAll('#results article').length"), 0);
   assert.ok(!requests.includes("/fragment.m3u8"), "opening the toolbar does not fetch linked manifests");
   await scanPage(popup);
+  try {
+    await poll(() => requests.includes("/login.mp4"), "pending false media match");
+    assert.equal(await popup("document.querySelectorAll('#results article').length"), 0);
+    assert.equal(await popup("document.getElementById('scan-progress').hidden"), false);
+  } finally { releaseVerification(); }
   await poll(() => popup('document.querySelector("#status")?.textContent.includes("found") && !document.querySelector("#rescan").disabled'), "page scan");
   const listing = await popup("document.getElementById('results').innerText");
   assert.match(listing, /Recommended/i); assert.match(listing, /Feature film/);
-  assert.match(listing, /Blob copy/); assert.match(listing, /Streaming player/);
+  assert.match(listing, /Blob copy/); assert.doesNotMatch(listing, /Streaming player/);
   assert.match(listing, /opaque/); assert.match(listing, /HLS film/);
   const summary = title => popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent===" +
     JSON.stringify(title) + ").querySelector('summary').textContent");
@@ -283,8 +312,8 @@ try {
   const click = name => popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent===" +
     JSON.stringify(name) + ").querySelector('button').click(); true");
   assert.match(listing, /Download with Chrome/);
-  assert.match(listing, /Open in Quarry/);
-  assert.match(listing, /Use yt-dlp/);
+  assert.match(listing, /Download with Quarry/);
+  assert.match(listing, /Download with yt-dlp/);
   assert.equal(await worker.evaluate(async () => (await chrome.downloads.search({})).length), 0);
   await worker.evaluate(() => {
     globalThis.quarryNotificationTest = [];
@@ -303,7 +332,17 @@ try {
   await history.goto(base + "/history.html");
   await history.locator("a.origin").first().waitFor();
   assert.equal(await history.locator("a.origin").first().getAttribute("href"), scannedPage);
+  history.once("dialog", dialog => dialog.accept());
+  await history.getByRole("button", { name: "Cancel download", exact: true }).click();
+  await poll(() => worker.evaluate(async () => (await chrome.downloads.search({ error: "USER_CANCELED" }))
+    .some(d => d.url.endsWith("/large.mp4"))), "Chrome canceled the transfer");
+  popup = await toolbar(page, worker);
+  await scanPage(popup);
+  await poll(() => popup("document.getElementById('results').innerText.includes('Large file')"), "large file after rescan");
+  await click("Large file");
   const direct = history.locator("article").filter({ has: history.getByRole("button", { name: "Pause", exact: true }) }).first();
+  await direct.getByRole("progressbar", { name: "Download progress" }).waitFor();
+  await history.bringToFront();
   try { await direct.getByRole("button", { name: "Pause", exact: true }).click({timeout: 7000}); }
   catch (error) {
     console.error(await history.locator("body").innerText(), await worker.evaluate(async () => ({
@@ -321,9 +360,7 @@ try {
   await click("HLS film");
   const transfer = await transferOpened;
   assert.equal(await transfer.locator("a.origin").getAttribute("href"), scannedPage);
-  assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(k => k.startsWith("job:")).length), 0);
-  await transfer.getByRole("button", { name: "Download", exact: true }).click();
-  await poll(() => transfer.locator("#status").innerText().then(x => /^[2-6] of/.test(x)), "HLS checkpoint");
+  await poll(() => transfer.locator("#status").innerText().then(x => /^[2-6] of.*\/s/.test(x)), "HLS checkpoint with speed");
   await transfer.getByRole("button", { name: "Pause", exact: true }).click();
   await transfer.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Paused"));
   const savedParts = requests.filter(r => r === "/part0.ts").length;
@@ -356,7 +393,6 @@ try {
   const fragmentOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await click("Fragmented film");
   const fragmentTransfer = await fragmentOpened;
-  await fragmentTransfer.getByRole("button", { name: "Download", exact: true }).click();
   await verifySaved(fragmentTransfer, "Fragmented film.mp4", fragmented);
   console.log("Passed byte-range fMP4 download with initialization map and exact output bytes");
   const players = await context.newPage();
@@ -424,12 +460,15 @@ try {
   assert.match(await popup("document.getElementById('results').innerText"), /Found while watching/);
   await popup("document.getElementById('watch').click();true");
   await poll(async () => !(await badge()) && await popup("!document.querySelector('#watch').disabled"), "canceled watch");
-  await choose("Stream qualities", "90p");
+  // The page link and the inline player config name the same playlist, so they share one card.
+  assert.equal(await popup("[...document.querySelectorAll('#results article h2')].filter(h=>h.textContent==='Pick a player').length"), 1);
+  assert.doesNotMatch(await popup("document.getElementById('results').innerText"), /Stream qualities/);
+  await choose("Pick a player", "90p");
   const qualityOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
-  await click("Stream qualities");
+  await click("Pick a player");
   const qualityTransfer = await qualityOpened;
   assert.match(await qualityTransfer.locator("#quality option:checked").textContent(), /90p/);
-  await verifySaved(qualityTransfer, "Stream qualities.mp4", fragmented);
+  await verifySaved(qualityTransfer, "Pick a player.mp4", fragmented);
   await scanPlayers();
   await popup("document.getElementById('watch').click();true");
   await poll(async () => (await badge()) === "…", "second watch");
@@ -540,7 +579,7 @@ try {
   assert.ok(await worker.evaluate(async () => !JSON.stringify([await chrome.storage.session.get(null), await chrome.storage.local.get(null)]).includes("test-only")));
   console.log("Passed cookie-free first lookup, explicit signed-in retry and storage check with a test transport");
   await fragmentTransfer.bringToFront();
-  await context.addInitScript(() => {
+  await context.addInitScript(origin => {
     if (!location.href.startsWith("chrome-extension://") || location.pathname !== "/transfer.html") return;
     window.testReadCount = 0;
     window.testNotifications = [];
@@ -557,17 +596,19 @@ try {
       let receive;
       return { onMessage: { addListener: fn => { receive = fn; } }, onDisconnect: { addListener() {} }, disconnect() {},
         postMessage(request) {
+          if (request.action === "delivered") { window.testDelivered = true; receive({ type: "done", delivered: true }); return; }
           window.testNativeRequest = request;
           receive({ type: "progress", message: "Testing format handoff", bytes: 1234, total: 1234 });
           if (!request.cookies) receive({ type: "auth_required", message: "Sign in to download." });
           else if (request.cookies[0].value === "transfer-test-only") {
             receive({ type: "progress", stage: "audio", bytes: 1200, total: 2400, speed: 100, eta: 12 });
             window.testMerge = () => receive({ type: "progress", stage: "merging" });
-            window.testFinish = () => receive({ type: "done", filename: "selected-format.mp4" });
+            // The helper offers the staged file on loopback; Chrome must save it.
+            window.testFinish = () => receive({ type: "ready", files: [{ url: origin + "/film.mp4", name: "selected-format.mp4", size: 0 }] });
           }
         } };
     };
-  });
+  }, origin);
   popup = await toolbar(mediaPage, worker);
   await scanPage(popup);
   await poll(() => popup('!document.querySelector("#rescan")?.disabled && !!document.querySelector("article")'), "native handoff scan");
@@ -592,6 +633,8 @@ try {
   await poll(async () => (await entry.innerText()).includes("Merging video and audio"), "history merge stage");
   assert.doesNotMatch(await entry.innerText(), /left on this track/);
   await native.evaluate(() => window.testFinish());
+  await verifySaved(native, "selected-format.mp4", film);
+  assert.equal(await native.evaluate(() => window.testDelivered), true);
   await native.waitForFunction(() => document.querySelector("#status").textContent === "Saved to Downloads · selected-format.mp4");
   assert.equal(await native.evaluate(() => window.testNotifications.at(-1).contextMessage), "Saved to Downloads");
   assert.equal(await native.evaluate(() => window.testReadCount), 1);
@@ -605,12 +648,13 @@ try {
   console.log("Passed toolbar format selection, transfer handoff and native history state with a test transport");
   const mixed = await context.newPage();
   await mixed.goto(origin + "/mixed");
-  const cdp = await context.newCDPSession(mixed);
-  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: temp });
   const mixedId = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, mixed.url());
   const results = await context.newPage();
   await results.goto(base + "/popup.html#tab=" + mixedId);
   await results.locator("#images-view").click();
+  const imageMode = () => worker.evaluate(async id => (await chrome.storage.session.get("tab:" + id))["tab:" + id]?.imageMode, mixedId);
+  await results.getByRole("button", { name: "Scan page" }).waitFor();
+  assert.equal(await imageMode(), undefined, "switching to Images does not arm the picker");
   await results.getByRole("button", { name: "Scan page" }).click();
   const row = name => results.locator("#image-results article").filter({ hasText: name });
   await row("Framed photo").waitFor();
@@ -618,7 +662,7 @@ try {
   assert.match(await row("Framed photo").innerText(), /320w/);
   await results.reload();
   await results.getByRole("button", { name: "Scan page" }).click();
-  await row("Animation").getByRole("button").click();
+  await row("Animation").getByRole("button", { name: "Download", exact: true }).click();
   const savedImage = async (format, title) => worker.evaluate(async ({ format, title }) => {
     const entry = Object.values(await chrome.storage.local.get(null)).find(j => j.mediaType === "image" &&
       j.format === format && j.title === title);
@@ -627,6 +671,7 @@ try {
     if (d?.state === "complete") return { filename: d.filename, page: entry.page };
   }, { format, title });
   const gif = await poll(() => savedImage("gif", "Animation"), "original animated image");
+  assert.equal(path.dirname(gif.filename), temp);
   assert.deepEqual(await readFile(gif.filename), animated);
   const portrait = row("Framed photo");
   const imageQuality = portrait.getByRole("combobox", { name: "Quality for Framed photo" });
@@ -634,11 +679,18 @@ try {
   await portrait.getByRole("button", { name: "Check sizes" }).click();
   await poll(async () => (await imageQuality.innerText()).includes("640 × 360"), "verified larger version");
   await imageQuality.selectOption(await imageQuality.locator("option").filter({ hasText: "80 × 45" }).getAttribute("value"));
+  const scanPreview = portrait.getByRole("button", { name: "Enlarge preview: Framed photo" });
+  await scanPreview.click();
+  const scanViewer = results.getByRole("dialog", { name: "Framed photo" });
+  await poll(() => scanViewer.locator("img").evaluate(img => img.naturalWidth === 80), "expanded selected scan image");
+  await results.keyboard.press("Escape");
+  await scanViewer.waitFor({ state: "hidden" });
+  assert.ok(await scanPreview.evaluate(button => button.matches(":focus")));
   await portrait.getByRole("button", { name: "Download", exact: true }).click();
   const smallOriginal = await poll(() => savedImage("png", "Framed photo"), "explicit low-resolution source");
   assert.deepEqual(await readFile(smallOriginal.filename), small);
   await results.locator("#image-format").selectOption("webp");
-  await row("Framed photo").getByRole("button").click();
+  await row("Framed photo").getByRole("button", { name: "Download", exact: true }).click();
   const webp = await poll(() => savedImage("webp", "Framed photo"), "converted frame image");
   assert.equal(webp.page.url, mixed.url());
   const webpFile = await readFile(webp.filename);
@@ -657,7 +709,7 @@ try {
   await worker.evaluate(() => chrome.offscreen.closeDocument());
   await results.locator("#image-results article").evaluateAll(cards => {
     for (const card of cards.filter(c => ["Framed photo", "Animation"].includes(c.querySelector("h2").textContent))) {
-      card.querySelector("button").click();
+      card.querySelector(".result-action").click();
     }
   });
   for (const title of ["Framed photo", "Animation"]) {
@@ -766,6 +818,8 @@ try {
   await poll(() => worker.evaluate(async id => !(await chrome.storage.session.get("tab:" + id))["tab:" + id]?.imageMode, mixedId), "closing all image inspectors");
   const opened = await toolbar(mixed, worker);
   await poll(() => opened("!document.getElementById('image-panel').hidden"), "tab remembers Images");
+  await poll(() => opened("!document.getElementById('select-element').disabled"), "image toolbar ready");
+  assert.ok(!(await imageMode()), "opening the toolbar in Images does not arm the picker");
   await opened("document.getElementById('videos-view').click();true");
   await scanPage(opened);
   await poll(() => opened("document.getElementById('results').innerText.includes('Film')"), "video on the mixed page");
@@ -788,6 +842,8 @@ try {
   const localHtml = path.join(temp, "gallery.html");
   await writeFile(localHtml, '<title>Local gallery</title><img src="photo.png" alt="Local photo">');
   await local.goto(pathToFileURL(localHtml).href);
+  const localCDP = await context.newCDPSession(local);
+  await localCDP.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: temp });
   const fileAllowed = await worker.evaluate(() => chrome.extension.isAllowedFileSchemeAccess());
   const localId = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id);
   const localResults = await context.newPage();
@@ -795,8 +851,18 @@ try {
   if (fileAllowed) {
     await localResults.getByRole("button", { name: "Scan page" }).click();
     await localResults.getByRole("heading", { name: "Local photo" }).waitFor();
-    await localResults.locator("#image-results button").click();
-    const saved = await poll(() => savedImage("png", "Local photo"), "local original image");
+    await localResults.locator("#image-results .result-action").click();
+    const saved = await poll(async () => {
+      const notice = await localResults.locator("#image-notice").textContent();
+      if (notice && !/^(?:Checking|Saving) /.test(notice)) throw new Error(notice);
+      return savedImage("png", "Local photo");
+    }, "local original image").catch(async error => {
+      console.error(await localResults.locator("#image-notice").textContent(), await worker.evaluate(async () => ({
+        entries: Object.values(await chrome.storage.local.get(null)).filter(record => record.page?.url.startsWith("file:")),
+        downloads: (await chrome.downloads.search({})).filter(download => download.url.startsWith("file:"))
+      })));
+      throw error;
+    });
     assert.deepEqual(await readFile(saved.filename), photo);
     assert.equal(saved.page.url, local.url());
     console.log("Passed local gallery scan, source-page tracking and byte-identical PNG save");
@@ -812,8 +878,8 @@ try {
   await poll(() => restoredView("!document.getElementById('image-panel').hidden && !document.getElementById('rescan').disabled"), "Images preference after Chrome restart");
   assert.equal(await restoredView("document.querySelectorAll('#image-results article').length"), 0);
   assert.equal(await worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length), 0,
-    "arming the image inspector does not start the converter");
-  await restoredView("setTimeout(() => window.close(), 0);true");
+    "opening the image toolbar does not start the converter");
+  await restoredView("document.getElementById('select-element').click();true");
   await poll(() => worker.evaluate(async () => !(await chrome.runtime.getContexts({ contextTypes: ["POPUP"] })).length), "returning to the armed image picker");
   await fresh.bringToFront();
   await fresh.getByAltText("Animation").click();

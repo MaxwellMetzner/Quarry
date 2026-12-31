@@ -5,7 +5,16 @@ import { resultCard } from "../result-card.js";
 
 const $ = id => document.getElementById(id);
 let generation = 0;
-export function resetImageScan() { generation++; }
+const preview = $("image-preview");
+const previewImage = preview.querySelector("img");
+const previewError = preview.querySelector("[role=status]");
+$("close-preview").onclick = () => preview.close();
+previewImage.onerror = () => { previewError.hidden = false; };
+preview.onclose = () => { if (!preview.open) previewImage.removeAttribute("src"); };
+export function resetImageScan() {
+  generation++;
+  if (preview.open) preview.close();
+}
 function notice(message) {
   $("image-notice").textContent = message;
   $("image-notice").hidden = false;
@@ -13,15 +22,26 @@ function notice(message) {
 
 function imageRow(tabId, row) {
   const { card, action: save, info } = resultCard(row.title);
+  const expand = document.createElement("button");
+  expand.className = "result-thumbnail quiet";
+  expand.setAttribute("aria-label", "Enlarge preview: " + row.title);
+  expand.title = "Enlarge preview";
   const thumbnail = document.createElement("img");
-  thumbnail.className = "result-thumbnail";
   thumbnail.alt = "";
   thumbnail.loading = "lazy";
   thumbnail.referrerPolicy = "no-referrer";
+  expand.append(thumbnail);
+  expand.onclick = () => {
+    $("preview-title").textContent = row.title;
+    previewError.hidden = true;
+    previewImage.src = thumbnail.src;
+    preview.showModal();
+  };
   const meta = document.createElement("p");
   meta.className = "result-meta";
   function showSource(source) {
     if (source.preview) thumbnail.src = source.preview; else thumbnail.removeAttribute("src");
+    expand.disabled = !source.preview;
     meta.textContent = [source.width && source.height ? source.width + " × " + source.height : source.descriptor,
       formatBytes(source.size), row.kind !== row.title && row.kind].filter(Boolean).join(" · ");
   }
@@ -74,7 +94,7 @@ function imageRow(tabId, row) {
     } catch (error) { notice(error.message); }
     finally { save.disabled = false; }
   };
-  card.prepend(thumbnail);
+  card.prepend(expand);
   return card;
 }
 
@@ -83,6 +103,7 @@ export async function scanImages(tab) {
   const status = $("image-status"), list = $("image-results");
   list.replaceChildren();
   $("image-notice").hidden = true;
+  $("scan-progress").hidden = false;
   $("rescan").disabled = true;
   status.textContent = "Scanning for images…";
   try {
@@ -104,5 +125,10 @@ export async function scanImages(tab) {
     format.replaceChildren(new Option("Original", "original"), ...result.formats.map(f => new Option(f.toUpperCase(), f)));
     format.value = result.formats.includes(previous) ? previous : "original";
   } catch (error) { if (current === generation) status.textContent = error.message; }
-  finally { if (current === generation) $("rescan").disabled = false; }
+  finally {
+    if (current === generation) {
+      $("scan-progress").hidden = true;
+      $("rescan").disabled = false;
+    }
+  }
 }

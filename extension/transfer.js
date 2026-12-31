@@ -3,48 +3,54 @@ import { cookieSite, siteCookies } from "./site-cookies.js";
 import { helperSetupError, nativeProgress } from "./helper-results.js";
 import { scanTab } from "./scan.js";
 import { mediaIdentity, readPlaylist, writePart } from "./hls.js";
-import { downloadBlob, notifyDownloadComplete } from "./downloads.js";
+import { downloadBlob, downloadUrl, notifyDownloadComplete } from "./downloads.js";
 import { jobKey, lockKey, stage, clearStage, loadPlan, storePlan, refreshPlan, saveAssembled } from "./sessions.js";
+import { useSourceHeaders } from "./source-headers.js";
 
 const $ = id => document.getElementById(id);
 const id = location.hash.slice(1);
 const status = message => { $("status").textContent = message; };
-let job, plan, variants, controller, port, busy = false, finding = false;
+let job, plan, variants, controller, port, busy = false, finding = false, discarded = false, delivering = false, delivered = null;
 async function persist(fields) {
   job = { ...job, ...fields };
   await chrome.storage.local.set({ [jobKey(id)]: job });
 }
 function controls() {
   const hls = job.kind === "hls" && !job.native;
-  const complete = job.state === "complete";
+  const complete = job.state === "complete" || discarded;
   if (busy || complete) $("cookie-retry").hidden = true;
   $("kind").textContent = hls ? "HLS download" : "yt-dlp download";
   $("start").hidden = complete || busy || !hls || !plan;
   $("start").textContent = job.state === "ready" ? "Send to Downloads" : job.next ? "Resume download" : "Download";
-  $("pause").hidden = !busy || !(controller || port);
+  $("pause").hidden = !busy || !(controller || port) || delivering;
   $("pause").disabled = false;
   $("pause").textContent = finding ? "Cancel search" : "Pause";
+  const nativePartial = job.native && (job.trackBytes > 0 || job.staged);
+  $("discard").hidden = busy || complete || !(hls ? job.total : nativePartial);
+  $("show-file").hidden = !job.chromeId;
   $("native").hidden = complete || busy || (hls && !!job.next) || job.state === "ready";
-  $("native").textContent = hls ? "Use yt-dlp" : job.native ? "Resume with yt-dlp" : "Download with yt-dlp";
+  $("native").textContent = hls ? "Use yt-dlp" : job.staged ? "Send to Downloads" : job.native ? "Resume with yt-dlp" : "Download with yt-dlp";
   $("quality-row").hidden = !variants || !!job.total;
   $("quality").disabled = busy;
   $("native").disabled = !!variants && $("quality").selectedIndex < 0;
   $("refresh").hidden = !hls || busy || !job.total || job.next >= job.total || complete;
   $("recover").hidden = $("refresh").hidden || !job.page?.url || !plan;
-  $("progress").hidden = !job.total || complete;
-  if (job.total) { $("progress").max = job.total; $("progress").value = job.next || 0; }
+  const total = hls ? job.total : job.trackTotal;
+  $("progress").hidden = !total || complete;
+  if (total) { $("progress").max = total; $("progress").value = (hls ? job.next : job.trackBytes) || 0; }
 }
 function checkpointText() {
   return (job.next || 0) + " of " + job.total + " parts · " + (formatBytes(job.bytes) || "0 B");
 }
-async function finish(filename) {
-  await persist({ state: "complete", url: "", variantUrl: null, audioUrls: null, progress: null, filename });
+async function finish(filename, chromeId) {
+  await persist({ state: "complete", url: "", variantUrl: null, audioUrls: null, progress: null, staged: false, filename, ...(chromeId && { chromeId }) });
   sessionStorage.removeItem(jobKey(id));
-  if (job.native) await notifyDownloadComplete(filename, id);
+  try { await notifyDownloadComplete(filename, id); }
+  catch (error) { console.warn("Could not display download notification:", error); }
   status("Saved to Downloads · " + filename.split(/[/\\]/).pop());
   if (job.kind === "hls") {
     try { await clearStage(id); }
-    catch { status("Saved " + filename + ". Use Forget in Downloads to clean up temporary parts."); }
+    catch { status("Saved " + filename + ". Use Remove from list in Downloads to clean up temporary parts."); }
   }
 }
 async function selectVariant() {
@@ -67,7 +73,8 @@ async function initialize() {
   if (job.state === "complete") { status("Saved " + job.filename); return; }
   if (job.kind !== "hls" || job.native) {
     if (job.state === "downloading") await persist({ state: "paused" });
-    status("yt-dlp saves the video in your Downloads folder. Downloads can resume when the source supports it."); return;
+    status(job.staged ? "The video is finished. Send it to Downloads to save it with Chrome." :
+      "yt-dlp prepares the video, then Chrome saves it to Downloads. Downloads can resume when the source supports it."); return;
   }
   if (job.total) {
     plan = await loadPlan(id);
@@ -113,15 +120,18 @@ async function start() {
       await storePlan(id, plan);
       await persist({ total: plan.parts.length, next: 0, bytes: 0 });
     }
-    await persist({ state: "downloading" });
+    const started = performance.now(), initialBytes = job.bytes;
+    await persist({ state: "downloading", speed: 0 });
+    controls();
     const dir = await stage(id);
     for (let i = job.next; i < plan.parts.length; i++) {
       controller.signal.throwIfAborted();
       const file = await dir.getFileHandle(String(i), { create: true });
       const bytes = await writePart(plan.parts[i], plan.ext, i, await file.createWritable(), controller.signal);
-      await persist({ next: i + 1, bytes: job.bytes + bytes });
+      const speed = (job.bytes + bytes - initialBytes) * 1000 / Math.max(1, performance.now() - started);
+      await persist({ next: i + 1, bytes: job.bytes + bytes, speed });
       $("progress").hidden = false; $("progress").max = job.total; $("progress").value = job.next;
-      status(checkpointText());
+      status(checkpointText() + " · " + formatBytes(speed) + "/s");
     }
     await persist({ state: "ready" });
     await sendToDownloads();
@@ -129,22 +139,30 @@ async function start() {
     if (job.state === "ready") status(error.name === "AbortError" ? "The finished video is ready to send to Downloads." : error.message);
     else {
       await persist({ state: "paused" });
-      status(error.name === "AbortError" ? "Paused · " + checkpointText() : error.message + " Completed parts are retained.");
+      const blocked = /Segment request returned HTTP 4\d\d/.test(error.message) && !job.next;
+      status(error.name === "AbortError" ? "Paused · " + checkpointText() : error.message +
+        (blocked ? " The site refused the first part. Select Use yt-dlp to download it with the site extractor." : " Completed parts are retained."));
     }
   } finally { busy = false; controller = null; controls(); }
 }
 
 async function sendToDownloads() {
   const filename = safeName(job.title) + "." + plan.ext;
+  controller = null;
+  controls();
+  $("progress").hidden = false;
+  $("progress").removeAttribute("value");
   status("Assembling the finished video…");
   const dir = await stage(id);
   const output = await dir.getFileHandle("assembled." + plan.ext, { create: true });
   await saveAssembled(id, plan, output);
   status("Sending " + filename + " to Downloads…");
-  await downloadBlob(await (await output.getFile()), filename, {
-    title: job.title, page: job.page, format: plan.ext
+  const file = await output.getFile();
+  const saved = await downloadBlob(file.slice(0, file.size, plan.ext === "ts" ? "video/mp2t" : "video/mp4"), filename, current => {
+    $("progress").max = file.size || 1;
+    $("progress").value = current.bytesReceived;
   });
-  await finish(filename);
+  await finish(saved.filename, saved.id);
 }
 
 async function nativeDownload(authenticated = false) {
@@ -158,6 +176,8 @@ async function nativeDownload(authenticated = false) {
     const cookies = authenticated ? await siteCookies(job.page?.url, job.url) : null;
     port = chrome.runtime.connectNative("org.video.downloader");
     controls();
+    $("progress").hidden = false;
+    $("progress").removeAttribute("value");
     const result = await new Promise((resolve, reject) => {
       port.onMessage.addListener(m => {
         if (m.type === "progress") {
@@ -170,7 +190,17 @@ async function nativeDownload(authenticated = false) {
           writes = writes.then(() => persist({ native: true, state: "downloading", progress,
             trackBytes: progress.bytes, trackTotal: progress.total }));
         }
-        else if (m.type === "done") resolve(m.filename);
+        else if (m.type === "ready") {
+          delivering = true;
+          controls();
+          writes = writes.then(() => persist({ native: true, staged: true, state: "downloading", progress: { stage: "delivering" } }));
+          deliverStaged(m.files).then(item => { delivered = item; port.postMessage({ action: "delivered" }); }, error => {
+            if (error.code === "USER_CANCELED") { resolve({ canceled: true }); return; }
+            status("Chrome could not save the file. Moving it to your Downloads folder instead…");
+            port.postMessage({ action: "fallback" });
+          });
+        }
+        else if (m.type === "done") resolve(m.delivered ? { item: delivered } : { filename: m.filename });
         else if (m.type === "paused") resolve(null);
         else if (m.type === "auth_required") {
           const host = cookieSite(job.page?.url, job.url);
@@ -188,14 +218,42 @@ async function nativeDownload(authenticated = false) {
         formatId: job.formatId, videoId: job.videoId, caption: job.caption });
     });
     await writes;
-    if (result) await finish(result);
-    else { await persist({ state: "paused" }); status("Paused. The helper retained partial files."); }
+    if (result?.item) await finish(result.item.filename, result.item.id);
+    else if (result?.filename) await finish(result.filename);
+    else if (result?.canceled) {
+      await persist({ native: true, state: "paused", progress: null });
+      status("Chrome download canceled. The finished video is still held by the helper. Send it to Downloads again or discard it.");
+    } else {
+      await persist({ native: true, state: "paused" });
+      status("Paused. The helper retained partial files.");
+    }
   } catch (error) {
     await writes;
     if (job.state !== "new") await persist({ state: "paused" });
     $("setup").hidden = !helperSetupError(error.message);
     status(job.variantUrl && /unrecognized/i.test(error.message) ? "Update the local Quarry helper to download this quality." : error.message);
-  } finally { port?.disconnect(); port = null; busy = false; controls(); }
+  } finally { port?.disconnect(); port = null; busy = delivering = false; delivered = null; controls(); }
+}
+
+async function deliverStaged(files) {
+  let first;
+  for (const [index, file] of files.entries()) {
+    status("Saving " + file.name + " to Chrome Downloads…");
+    $("progress").hidden = false;
+    $("progress").max = file.size || 1;
+    $("progress").value = 0;
+    const item = await downloadUrl(file.url, file.name, current => {
+      $("progress").value = current.bytesReceived;
+      status("Saving to Chrome Downloads · " + formatBytes(current.bytesReceived) + " of " + formatBytes(file.size));
+    });
+    if (index === 0) first = item;
+  }
+  return first;
+}
+
+async function discardNative() {
+  const reply = await chrome.runtime.sendNativeMessage("org.video.downloader", { action: "discard", id });
+  if (reply?.type !== "discarded") throw new Error(reply?.message || "Update the local Quarry helper to discard partial files.");
 }
 
 async function recover() {
@@ -260,6 +318,29 @@ $("pause").onclick = () => {
   if (port) { port.postMessage({ action: "pause" }); status("Pausing at the next download checkpoint…"); }
   else controller?.abort();
 };
+$("discard").onclick = async () => {
+  const native = job.kind !== "hls" || job.native;
+  if (busy || !confirm(native ? "Discard the partial yt-dlp download? You will need to start this video again." :
+    "Discard the downloaded parts? You will need to start this video again.")) return;
+  busy = true;
+  controls();
+  try {
+    if (native) await discardNative();
+    else await clearStage(id);
+    await chrome.storage.local.remove(jobKey(id));
+    sessionStorage.removeItem(jobKey(id));
+    discarded = true;
+    status("Download discarded. Scan the source page to start again.");
+  } catch (error) { status(error.message); }
+  finally { busy = false; controls(); }
+};
+$("show-file").onclick = async () => {
+  try {
+    const [download] = await chrome.downloads.search({ id: job.chromeId });
+    if (!download?.exists) throw new Error("Chrome can no longer find this download. Check your Downloads folder.");
+    chrome.downloads.show(job.chromeId);
+  } catch (error) { status(error.message); }
+};
 $("quality").onchange = async () => {
   busy = true; controls();
   try { await selectVariant(); } catch (error) { status(error.message); }
@@ -283,6 +364,8 @@ navigator.locks.request(lockKey(id), { ifAvailable: true }, async lock => {
     sessionStorage.setItem(key, JSON.stringify(job));
     await chrome.storage.session.remove(key);
   }
+  try { await useSourceHeaders(job.page?.url); }
+  catch (error) { console.warn("Could not apply source page headers:", error); }
   try { await initialize(); } catch (error) { status(error.message); }
   controls();
   const intent = "recover:" + id;

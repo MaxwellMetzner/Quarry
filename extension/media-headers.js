@@ -14,14 +14,16 @@ export async function fetchMediaHeaders(url, signal, byteRange = false) {
 }
 
 // This also runs in the player frame to check blob URLs, so it must be self-contained.
-export async function checkMedia(url, type) {
+export async function checkMedia(url, type, timeout = 10000, signal) {
   const next = type === "video"
     ? "Play the video and scan again, choose another source, or try Find with yt-dlp."
     : "Reload the page or choose a different image source.";
   const fail = message => ({ error: message + " " + next });
   const controller = new AbortController();
   try {
-    const reply = await fetch(url, { credentials: "include", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
+    const signals = [controller.signal, AbortSignal.timeout(timeout)];
+    if (signal) signals.push(signal);
+    const reply = await fetch(url, { credentials: "include", signal: AbortSignal.any(signals) });
     if (!reply.ok) return fail(`The ${type} source returned HTTP ${reply.status}.`);
     const mime = (reply.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
     if (mime === "text/html" || mime === "application/xhtml+xml") return fail("The source returned an HTML page, not media.");

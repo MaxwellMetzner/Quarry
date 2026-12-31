@@ -21,16 +21,23 @@ export async function downloadFile(options, details) {
   return id;
 }
 
-export async function downloadBlob(file, filename, details) {
+export async function downloadBlob(file, filename, onProgress) {
   const url = URL.createObjectURL(file);
   try {
-    const id = await chrome.downloads.download({ url, filename, saveAs: false, conflictAction: "uniquify" });
-    await recordDownload(id, details);
-    await waitForDownload(id);
-    return id;
+    return await downloadUrl(url, filename, onProgress);
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function downloadUrl(url, filename, onProgress) {
+  const id = await chrome.downloads.download({ url, filename, saveAs: false, conflictAction: "uniquify" });
+  const timer = onProgress && setInterval(async () => {
+    const [item] = await chrome.downloads.search({ id }).catch(() => []);
+    if (item?.state === "in_progress") onProgress(item);
+  }, 400);
+  try { return await waitForDownload(id); }
+  finally { clearInterval(timer); }
 }
 
 export async function notifyDownloadComplete(filename, token = crypto.randomUUID()) {
@@ -50,17 +57,24 @@ async function waitForDownload(id) {
         resolve();
       } else if (delta.state.current === "interrupted") {
         chrome.downloads.onChanged.removeListener(listener);
-        reject(new Error("Chrome interrupted the download."));
+        reject(Object.assign(new Error("Chrome did not finish saving the file. Try sending it to Downloads again."),
+          { code: delta.error?.current }));
       }
     };
     chrome.downloads.onChanged.addListener(listener);
     chrome.downloads.search({ id }).then(([current]) => {
       if (current?.state === "complete" || current?.state === "interrupted") {
-        listener({ id, state: { current: current.state } });
+        listener({ id, state: { current: current.state }, error: current.error && { current: current.error } });
+      } else if (!current) {
+        chrome.downloads.onChanged.removeListener(listener);
+        reject(new Error("The Chrome download could not be found."));
       }
     }, error => {
       chrome.downloads.onChanged.removeListener(listener);
       reject(error);
     });
   });
+  const [item] = await chrome.downloads.search({ id });
+  if (!item) throw new Error("The completed Chrome download could not be found.");
+  return item;
 }

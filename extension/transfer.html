@@ -5,10 +5,12 @@
   <a href="history.html" target="_blank">Downloads</a></header>
 <main class="surface"><p class="eyebrow" id="kind">Video download</p><h1 id="title">Opening transfer…</h1>
   <label id="quality-row" hidden>Quality <select id="quality"></select></label>
-  <p id="status" role="status"></p><progress id="progress" hidden></progress>
+  <p id="status" role="status"></p><progress id="progress" aria-label="Download progress" hidden></progress>
   <div class="controls"><button id="start" hidden>Download</button>
     <button id="recover" class="quiet" hidden>Find fresh link &amp; resume</button>
-    <button id="pause" class="quiet" hidden>Pause</button><button id="cookie-retry" class="quiet" hidden></button><button id="native" class="quiet" hidden>Use yt-dlp</button></div>
+    <button id="pause" class="quiet" hidden>Pause</button><button id="discard" class="quiet" hidden>Discard partial download</button>
+    <button id="show-file" class="quiet" hidden>Show in folder</button>
+    <button id="cookie-retry" class="quiet" hidden></button><button id="native" class="quiet" hidden>Use yt-dlp</button></div>
   <details id="refresh" hidden><summary>Refresh an expired playlist link</summary>
     <p>Play the video again and scan it. Expand its HLS row, copy the playlist URL, and paste it here.</p>
     <form id="refresh-form"><label>Fresh playlist URL <input id="playlist-url" type="url" required autocomplete="off"></label>
