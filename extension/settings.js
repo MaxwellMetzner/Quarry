@@ -6,6 +6,19 @@ const python = os === "win" ? "py -3" : "python3";
 $("python-version").textContent = python + " --version";
 $("pip-install").textContent = python + " -m pip install -U yt-dlp";
 $("install").textContent = python + " native/install.py " + chrome.runtime.id;
+if (os === "win") {
+  const winget = "--accept-package-agreements --accept-source-agreements";
+  $("powershell-setup").textContent = [
+    "winget install -e --id Python.Python.3.13 " + winget,
+    "winget install -e --id Gyan.FFmpeg " + winget,
+    "winget install -e --id DenoLand.Deno " + winget,
+    '$env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + [Environment]::GetEnvironmentVariable("Path", "Machine")',
+    'py -3 -m pip install -U "yt-dlp[default]"',
+    'Set-Location "$HOME\\Documents\\Repos\\Quarry"',
+    "py -3 native\\install.py " + chrome.runtime.id,
+  ].join("\n");
+  $("windows-setup").hidden = false;
+}
 $("check-helper").onclick = async () => {
   $("check-helper").disabled = true;
   const report = $("helper-report");

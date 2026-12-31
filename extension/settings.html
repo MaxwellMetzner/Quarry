@@ -9,13 +9,18 @@
     <h2 id="engines">Which downloader will be used?</h2>
     <ul>
       <li><strong>Chrome</strong> saves images, direct video files, and complete player blobs to your Chrome downloads folder. No helper is needed.</li>
-      <li><strong>Quarry</strong> assembles supported on-demand HLS streams in Chrome. You choose where to save the finished video. No helper is needed.</li>
+      <li><strong>Quarry</strong> assembles supported on-demand HLS streams in Chrome and sends the finished video to your Downloads folder. No helper is needed.</li>
       <li><strong>yt-dlp</strong> handles site extraction, DASH, and streams that need separate audio and video tracks. It saves to <strong>Downloads/VidEO</strong> in your home folder.</li>
     </ul>
     <p>The button on each video result shows which engine it will use. If Chrome or Quarry can't save a video, try <strong>Find with yt-dlp</strong> after setting up the helper below.</p>
   </section>
   <section aria-labelledby="helper">
     <h2 id="helper">Set up the optional yt-dlp helper</h2>
+    <div id="windows-setup" hidden>
+      <p><strong>Windows quick setup.</strong> Open PowerShell, change the <samp>Set-Location</samp> path to your Quarry folder (the one containing <samp>native</samp> and <samp>extension</samp>), then paste everything below.
+        It installs Python, FFmpeg, and Deno with winget, refreshes PATH for that window, installs yt-dlp, and registers this extension. Then skip to step 4.</p>
+      <code id="powershell-setup"></code>
+    </div>
     <ol>
       <li>Install <a href="https://www.python.org/downloads/" target="_blank" rel="noopener noreferrer">Python 3.11 or newer</a>.
         Open a new terminal and run <samp id="python-version"></samp>. Confirm it prints the installed version.

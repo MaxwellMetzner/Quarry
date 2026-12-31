@@ -3,6 +3,7 @@ import { cookieSite, siteCookies } from "./site-cookies.js";
 import { helperSetupError, nativeProgress } from "./helper-results.js";
 import { scanTab } from "./scan.js";
 import { mediaIdentity, readPlaylist, writePart } from "./hls.js";
+import { downloadBlob } from "./downloads.js";
 import { jobKey, lockKey, stage, clearStage, loadPlan, storePlan, refreshPlan, saveAssembled } from "./sessions.js";
 
 const $ = id => document.getElementById(id);
@@ -19,7 +20,7 @@ function controls() {
   if (busy || complete) $("cookie-retry").hidden = true;
   $("kind").textContent = hls ? "HLS download" : "yt-dlp download";
   $("start").hidden = complete || busy || !hls || !plan;
-  $("start").textContent = job.state === "ready" ? "Save file…" : job.next ? "Resume download" : "Download";
+  $("start").textContent = job.state === "ready" ? "Send to Downloads" : job.next ? "Resume download" : "Download";
   $("pause").hidden = !busy || !(controller || port);
   $("pause").disabled = false;
   $("pause").textContent = finding ? "Cancel search" : "Pause";
@@ -70,7 +71,7 @@ async function initialize() {
   if (job.total) {
     plan = await loadPlan(id);
     if (job.state === "downloading") await persist({ state: "paused" });
-    status(job.state === "ready" ? "All parts are ready. Choose where to save the video." : "Paused · " + checkpointText());
+    status(job.state === "ready" ? "All parts are ready to send to Downloads." : "Paused · " + checkpointText());
     return;
   }
   const initial = await readPlaylist(job.url, AbortSignal.timeout(16000));
@@ -102,11 +103,7 @@ async function start() {
   try {
     if (job.state === "ready") {
       controls();
-      const suggestedName = safeName(job.title) + "." + plan.ext;
-      const file = await showSaveFilePicker({ suggestedName });
-      status("Writing the finished video…");
-      await saveAssembled(id, plan, file);
-      await finish(file.name);
+      await sendToDownloads();
       return;
     }
     controller = new AbortController();
@@ -126,14 +123,27 @@ async function start() {
       status(checkpointText());
     }
     await persist({ state: "ready" });
-    status("All parts are ready. Choose where to save the video.");
+    await sendToDownloads();
   } catch (error) {
-    if (job.state === "ready") status(error.name === "AbortError" ? "The finished video is ready to save." : error.message);
+    if (job.state === "ready") status(error.name === "AbortError" ? "The finished video is ready to send to Downloads." : error.message);
     else {
       await persist({ state: "paused" });
       status(error.name === "AbortError" ? "Paused · " + checkpointText() : error.message + " Completed parts are retained.");
     }
   } finally { busy = false; controller = null; controls(); }
+}
+
+async function sendToDownloads() {
+  const filename = safeName(job.title) + "." + plan.ext;
+  status("Assembling the finished video…");
+  const dir = await stage(id);
+  const output = await dir.getFileHandle("assembled." + plan.ext, { create: true });
+  await saveAssembled(id, plan, output);
+  status("Sending " + filename + " to Downloads…");
+  await downloadBlob(await (await output.getFile()), filename, {
+    title: job.title, page: job.page, format: plan.ext
+  });
+  await finish(filename);
 }
 
 async function nativeDownload(authenticated = false) {

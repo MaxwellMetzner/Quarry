@@ -36,8 +36,8 @@ Open **Player tools** for the quick picker and playback controls. **Play & scan*
 
 | Source | Download flow | What survives an interruption |
 | --- | --- | --- |
-| Direct video or complete blob | Select **Download with Chrome**. Chrome handles the transfer. | Open **Downloads** in Quarry for progress, pause, resume, and the saved file. Resume availability depends on Chrome, the server, and whether the original blob still exists. |
-| HLS video on demand | Choose the quality and select **Download with Quarry**. A standalone playlist opens a transfer preview with **Open in Quarry**. Once all parts are ready, select **Save file…**. | Each finished part is committed to Chrome's origin-private file system before Quarry advances its checkpoint. Reopen the transfer from **Downloads** after closing its tab or restarting Chrome. |
+| Direct video or complete blob | Select **Download with Chrome**. Chrome handles the transfer. | Open **Downloads** in Quarry for progress, pause, resume, and the saved file. Direct files go to Chrome's default Downloads folder without a save-location prompt. Resume availability depends on Chrome, the server, and whether the original blob still exists. |
+| HLS video on demand | Choose the quality and select **Download with Quarry**. A standalone playlist opens a transfer preview with **Open in Quarry**. | Finished videos are assembled and sent automatically to Chrome's default Downloads folder. Each finished part is committed to Chrome's origin-private file system before Quarry advances its checkpoint. Reopen the transfer from **Downloads** after closing its tab or restarting Chrome. |
 | DASH, separate audio and video, or an unresolved player | Select **Find with yt-dlp** for a metadata lookup in the toolbar. Choose a yt-dlp format from the quality menu and select **Use yt-dlp**. **Use yt-dlp** also starts a helper download from a stream row. | The helper runs extraction again for the original URL and reuses the job ID and partial files. A stable video page can supply fresh media URLs. Resume depends on the server and the selected format remaining available. |
 
 **Settings** explains which engine handles each source and where files go. For direct saves, Quarry checks the beginning of the media response before handing the URL to Chrome. If the server returns a sign-in page, an expired link, or unrecognized content, Quarry reports the problem instead of starting the download. Play the video and scan again, choose a different source, or try **Find with yt-dlp**.
@@ -53,6 +53,8 @@ The compact results show resolution, running time, and file size when available.
 HLS transfers run in a dedicated tab, so closing the toolbar popup is fine. Closing the transfer tab stops work. The final save streams the staged parts to a file in playlist order, then removes the staging files. Allow space for both the staged video and the final copy. **Forget** removes a history entry and any staged browser parts while preserving saved files.
 
 ## Optional site extractor
+
+On Windows, **Settings** shows a one-paste PowerShell block that installs Python, FFmpeg, and Deno with winget, refreshes PATH, installs yt-dlp, and registers your extension ID. Edit its `Set-Location` path to your Quarry folder, run it, then continue at step 4. The manual steps are:
 
 1. Install [Python 3.11 or newer](https://www.python.org/downloads/). In a new terminal, check `py -3 --version` on Windows or `python3 --version` on macOS and Linux.
 2. Install [FFmpeg](https://ffmpeg.org/download.html) and put its executables on your PATH. On Windows, add the extracted `bin` folder to your user `Path` in **Edit environment variables for your account**. Open a new terminal and check `ffmpeg -version` and `ffprobe -version`.

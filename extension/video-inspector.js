@@ -17,7 +17,7 @@ export async function inspectedVideo(message, sender) {
   if (message.action === "saveInspectedVideo") {
     const item = options.find(o => o.url === message.url && downloadable(o));
     if (!item) throw new Error("This source changed. Open download options to scan again.");
-    await downloadFile({ url: item.url, ...(fileExtension(item) && { filename: videoFilename(item, info.title) }) },
+    await downloadFile({ url: item.url, filename: videoFilename(item, info.title) },
       { title: info.title, page: { url: sender.tab.url, title: sender.tab.title } });
     return {};
   }

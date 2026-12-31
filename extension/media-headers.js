@@ -52,6 +52,17 @@ export async function checkMedia(url, type) {
     const riff = ascii.startsWith("RIFF");
     const box = ascii.slice(4, 8);
     const imageBrand = /^(avif|avis|heic|heix|mif1|msf1)$/.test(ascii.slice(8, 12));
+    const mimeExtension = {
+      "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/ogg": "ogv",
+      "video/x-matroska": "mkv", "video/x-msvideo": "avi", "video/mpeg": "mpeg", "video/x-flv": "flv",
+      "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp",
+      "image/avif": "avif", "image/svg+xml": "svg", "image/bmp": "bmp"
+    }[mime];
+    const binaryExtension = box === "ftyp" ? "mp4" :
+      matches(0x1a, 0x45, 0xdf, 0xa3) ? (mimeExtension || "webm") :
+      ascii.startsWith("OggS") ? "ogv" : (riff && ascii.slice(8, 12) === "AVI ") ? "avi" :
+      /^FLV\x01/.test(ascii) ? "flv" : matches(0, 0, 1, 0xba) ? "mpeg" : matches(0, 0, 1, 0xb3) ? "mpg" :
+      ascii.startsWith("\x30\x26\xb2\x75\x8e\x66\xcf\x11") ? "wmv" : "";
     const valid = type === "image"
       ? matches(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) || matches(0xff, 0xd8, 0xff) ||
         /^GIF8[79]a/.test(ascii) || ascii.startsWith("BM") || matches(0, 0, 1, 0) ||
@@ -62,7 +73,7 @@ export async function checkMedia(url, type) {
         (riff && ascii.slice(8, 12) === "AVI ") || /^FLV\x01/.test(ascii) ||
         matches(0, 0, 1, 0xba) || matches(0, 0, 1, 0xb3) || ascii.startsWith("\x30\x26\xb2\x75\x8e\x66\xcf\x11");
     if (!valid) return fail(`The source did not return a recognizable ${type} file.`);
-    return {};
+    return { extension: mimeExtension || binaryExtension };
   } catch (error) {
     const reason = error.name === "TimeoutError" ? "the source did not respond in time" : error.message;
     return fail(`Could not verify the ${type} source: ${reason}.`);

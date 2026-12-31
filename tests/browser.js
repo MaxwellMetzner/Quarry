@@ -114,17 +114,15 @@ async function scanPage(popup) {
 }
 
 async function verifySaved(transfer, filename, expected) {
-  // Substitute only the operating-system picker with a real browser file handle.
-  await transfer.evaluate(name => {
-    window.showSaveFilePicker = async () => (await navigator.storage.getDirectory()).getFileHandle(name, { create: true });
-  }, filename);
-  await transfer.getByRole("button", { name: "Save file…" }).click();
   await transfer.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Saved "));
-  const actual = await transfer.evaluate(async name => {
-    const file = await (await (await navigator.storage.getDirectory()).getFileHandle(name)).getFile();
-    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), b => b.toString(16).padStart(2, "0")).join("");
-  }, filename);
-  assert.equal(actual, hash(expected));
+  const worker = context.serviceWorkers()[0];
+  const downloaded = await poll(() => worker.evaluate(async () => {
+    const items = await chrome.downloads.search({});
+    const item = items.filter(item => item.url.startsWith("blob:chrome-extension:") && item.state === "complete")
+      .sort((a, b) => b.startTime.localeCompare(a.startTime))[0];
+    return item?.filename;
+  }), "completed Chrome download " + filename);
+  assert.equal(hash(await readFile(downloaded)), hash(expected));
 }
 
 try {
@@ -226,6 +224,14 @@ try {
   await settings.goto(base + "/settings.html");
   await settings.waitForFunction(() => document.querySelector("#install").textContent.endsWith(chrome.runtime.id));
   assert.match(await settings.locator("#pip-install").innerText(), /-m pip install -U yt-dlp/);
+  if (await settings.evaluate(async () => (await chrome.runtime.getPlatformInfo()).os === "win")) {
+    assert.equal(await settings.locator("#windows-setup").isVisible(), true);
+    const setup = await settings.locator("#powershell-setup").innerText();
+    assert.match(setup, /Python\.Python\.3\.13/);
+    assert.match(setup, /Gyan\.FFmpeg/);
+    assert.match(setup, /DenoLand\.Deno/);
+    assert.ok(setup.endsWith("native\\install.py " + await settings.evaluate(() => chrome.runtime.id)));
+  }
   await settings.evaluate(() => {
     chrome.runtime.sendNativeMessage = async () => ({ type: "setup", ytDlp: "fixture-version", ffmpeg: false, ffprobe: true });
   });
@@ -327,9 +333,8 @@ try {
   const sourceOpened = context.waitForEvent("page", { predicate: p => p.url() === scannedPage });
   await restored.getByRole("button", { name: "Find fresh link & resume" }).click();
   assert.equal((await sourceOpened).url(), scannedPage);
-  await resumed.getByRole("button", { name: "Save file…" }).waitFor();
   assert.equal(requests.filter(r => r === "/part0.ts").length, savedParts);
-  await verifySaved(resumed, "output.ts", Buffer.concat(segments));
+  await verifySaved(resumed, "HLS film.ts", Buffer.concat(segments));
   console.log("Passed source links, HLS restart, rejected changed content, signed link renewal and byte-for-byte assembly");
   const mediaPage = await context.newPage(); await mediaPage.goto(origin);
   popup = await toolbar(mediaPage, worker);
@@ -339,7 +344,7 @@ try {
   await click("Fragmented film");
   const fragmentTransfer = await fragmentOpened;
   await fragmentTransfer.getByRole("button", { name: "Download", exact: true }).click();
-  await verifySaved(fragmentTransfer, "output.mp4", fragmented);
+  await verifySaved(fragmentTransfer, "Fragmented film.mp4", fragmented);
   console.log("Passed byte-range fMP4 download with initialization map and exact output bytes");
   const players = await context.newPage();
   await players.goto(origin + "/players");
@@ -407,9 +412,8 @@ try {
   const qualityOpened = context.waitForEvent("page", { predicate: p => p.url().includes("/transfer.html") });
   await click("Stream qualities");
   const qualityTransfer = await qualityOpened;
-  await qualityTransfer.getByRole("button", { name: "Save file…" }).waitFor();
   assert.match(await qualityTransfer.locator("#quality option:checked").textContent(), /90p/);
-  await verifySaved(qualityTransfer, "chosen-quality.mp4", fragmented);
+  await verifySaved(qualityTransfer, "Stream qualities.mp4", fragmented);
   await scanPlayers();
   await popup("document.getElementById('watch').click();true");
   await poll(async () => (await badge()) === "…", "second watch");

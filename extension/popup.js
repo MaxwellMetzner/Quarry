@@ -1,6 +1,5 @@
 import { associateStreams, compareCandidates, fileExtension, formatBytes, formatDuration, groupCandidates, rankedCandidates, recommendationReason, videoFilename, sourcePage } from "./catalog.js";
 import { addHelperFormats, helperSetupError, indexSources, preferredCaption } from "./helper-results.js";
-import { saveBlob } from "./discovery.js";
 import { checkMedia } from "./media-headers.js";
 import { enrichCandidates } from "./metadata.js";
 import { cookieSite, siteCookies } from "./site-cookies.js";
@@ -53,17 +52,19 @@ async function download(item, qualityChosen) {
       audioUrls: item.audioUrls, variantBitrate: item.bitrate });
     return;
   }
-  const ext = fileExtension(item);
   const filename = videoFilename(item, title);
   if (item.kind === "blob") {
     const target = { tabId: tab.id, documentIds: [item.documentId] };
     const [probe] = await chrome.scripting.executeScript({ target, func: checkMedia, args: [item.url, "video"] });
     if (!probe?.result || probe.result.error) throw new Error(probe?.result?.error || "The player changed. Scan again.");
-    await chrome.storage.session.set({ ["blob:" + item.url]: { time: Date.now(), title, page: sourcePage(tab.url, tab.title) } });
-    await chrome.scripting.executeScript({ target, func: saveBlob, args: [item.url, filename] });
-    notify("Chrome download requested from the player.");
+    const blobName = probe.result.extension && !filename.toLowerCase().endsWith("." + probe.result.extension) ?
+      filename + "." + probe.result.extension : filename;
+    const reply = await chrome.runtime.sendMessage({ action: "direct", url: item.url, filename: blobName, title,
+      page: sourcePage(tab.url, tab.title) });
+    if (!reply?.ok) throw new Error(reply?.message || "Chrome could not start the download.");
+    notify("Chrome download started. Open Downloads below for progress and pause controls.");
   } else {
-    const reply = await chrome.runtime.sendMessage({ action: "direct", url: item.url, filename: ext ? filename : "", title,
+    const reply = await chrome.runtime.sendMessage({ action: "direct", url: item.url, filename, title,
       page: sourcePage(tab.url, tab.title) });
     if (!reply?.ok) throw new Error(reply?.message || "Chrome could not start the download.");
     notify("Chrome download started. Open Downloads below for progress and pause controls.");

@@ -39,6 +39,8 @@ test("start the original signed URL when a generic binary response starts with m
   assert.equal(fetch.mock.calls[0].arguments[0], url);
   assert.equal(cancel.mock.callCount(), 1);
   assert.equal(download.mock.calls[0].arguments[0].url, url);
+  assert.equal(download.mock.calls[0].arguments[0].filename, "Video.mp4");
+  assert.equal(download.mock.calls[0].arguments[0].saveAs, false);
 });
 
 test("group formats with the same video's browser sources and retain ambiguous players", async () => {

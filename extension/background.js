@@ -226,9 +226,14 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.url?.split("#")[0] !== popupUrl || message.action !== "direct") return;
   (async () => {
-    if (!/^https?:\/\//.test(message.url)) throw new Error("Invalid media address.");
-    await downloadFile({ url: message.url, ...(message.filename && { filename: message.filename }) },
-      { title: message.title, page: message.page });
+    if (/^blob:https?:\/\//.test(message.url)) {
+      const id = await chrome.downloads.download({ url: message.url, filename: message.filename, saveAs: false,
+        conflictAction: "uniquify" });
+      await recordDownload(id, { title: message.title, page: message.page });
+    } else if (/^https?:\/\//.test(message.url)) {
+      await downloadFile({ url: message.url, ...(message.filename && { filename: message.filename }) },
+        { title: message.title, page: message.page });
+    } else throw new Error("Invalid media address.");
     respond({ ok: true });
   })().catch(error => respond({ ok: false, message: error.message }));
   return true;
