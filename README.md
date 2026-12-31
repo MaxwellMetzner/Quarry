@@ -10,7 +10,7 @@ Quarry brings ImageInspector and VidEO into one Chrome extension. Open the toolb
 
 On a new page, opening Quarry readies the element picker for your remembered media type. Click an image or video on the page, or press **Select element** to move the popup out of the way first. **Esc** ends picking. Choose **Scan page** when you want a list from across the tab.
 
-**Upgrading from VidEO or FrameHarbor.** Reload the existing unpacked extension at `chrome://extensions`; keep its folder location to retain its ID, download history, and HLS checkpoints. The folder is still named `extension` in this repository. The native helper keeps its existing install and download paths so unfinished helper downloads remain resumable. If the helper is missing or outdated, rerun `python native/install.py YOUR_EXTENSION_ID`. Chrome may ask you to approve the added image permissions. If you also use standalone ImageInspector, you can disable it once you switch. Chrome lets you assign the **Alt+Shift+I** shortcut to Quarry at `chrome://extensions/shortcuts`.
+**Upgrading from VidEO or FrameHarbor.** Reload the existing unpacked extension at `chrome://extensions`; keep its folder location to retain its ID, download history, and HLS checkpoints. The folder is still named `extension` in this repository. The native helper keeps its installed host path and migrates matching unfinished job files from the old `Downloads/VidEO` folder into `Downloads` when resumed. If the helper is missing or outdated, rerun `python native/install.py YOUR_EXTENSION_ID`. Chrome may ask you to approve the added image permissions. If you also use standalone ImageInspector, you can disable it once you switch. Chrome lets you assign the **Alt+Shift+I** shortcut to Quarry at `chrome://extensions/shortcuts`.
 
 ## Find and save images
 
@@ -54,14 +54,14 @@ HLS transfers run in a dedicated tab, so closing the toolbar popup is fine. Clos
 
 ## Optional site extractor
 
-On Windows, **Settings** shows a one-paste PowerShell block that installs Python, FFmpeg, and Deno with winget, refreshes PATH, installs yt-dlp, and registers your extension ID. Edit its `Set-Location` path to your Quarry folder, run it, then continue at step 4. The manual steps are:
+On Windows, **Settings** makes the quick setup the default. Run its separate folder command and paste the path to the extracted ZIP folder, then run the dependency-and-registration block in the same PowerShell window. No repository location is assumed.
 
 1. Install [Python 3.11 or newer](https://www.python.org/downloads/). In a new terminal, check `py -3 --version` on Windows or `python3 --version` on macOS and Linux.
 2. Install [FFmpeg](https://ffmpeg.org/download.html) and put its executables on your PATH. On Windows, add the extracted `bin` folder to your user `Path` in **Edit environment variables for your account**. Open a new terminal and check `ffmpeg -version` and `ffprobe -version`.
 3. In that terminal, switch to the Quarry project folder, which contains `native` and `extension`. Open **Settings** in Quarry for the two ready-to-copy commands: one installs yt-dlp with browser impersonation support and the other registers the local helper with your specific extension ID. On Windows, the commands are `py -3 -m pip install -U "yt-dlp[default,curl-cffi]"` and `py -3 native/install.py YOUR_EXTENSION_ID`. On macOS and Linux, use `python3` instead of `py -3`.
 4. Fully quit and reopen Chrome so it picks up PATH changes. In Quarry, open **Settings → Test yt-dlp setup** to verify the connection. Chrome starts the helper automatically; don't leave a terminal running.
 
-Some sites need additional [yt-dlp dependencies](https://github.com/yt-dlp/yt-dlp#dependencies), including a supported JavaScript runtime. The helper downloads one video per job and saves under your home folder's **Downloads/VidEO** to preserve resumable jobs. A job ID in the filename keeps independent transfers separate.
+Some sites need additional [yt-dlp dependencies](https://github.com/yt-dlp/yt-dlp#dependencies), including a supported JavaScript runtime. The helper downloads one video per job directly to your home folder's **Downloads** directory. A job ID in the filename keeps independent transfers separate.
 
 The installer copies the adapter to a per-user directory and registers it for the supplied extension ID. It supports Google Chrome on Windows, macOS, and Linux. Keep the Python environment used for installation. Rerun the installer after changing interpreters, moving the unpacked extension, or updating the adapter. [Chrome native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
 

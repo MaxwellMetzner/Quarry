@@ -1,6 +1,6 @@
 import { lookupPlayer, syncLookup } from "./lookups.js";
 import { responseCandidate } from "./catalog.js";
-import { downloadFile, recordDownload } from "./downloads.js";
+import { downloadFile, notifyDownloadComplete, recordDownload } from "./downloads.js";
 import { installInFrames, runInFrames as inject } from "./frames.js";
 import { registerImageActions, setImageMode } from "./images/actions.js";
 import { lockKey } from "./sessions.js";
@@ -248,3 +248,14 @@ chrome.downloads.onCreated.addListener(async item => {
   await chrome.storage.session.remove(key);
 });
 chrome.downloads.onErased.addListener(id => chrome.storage.local.remove("direct:" + id));
+chrome.downloads.onChanged.addListener(async change => {
+  if (change.state?.current !== "complete") return;
+  const key = "direct:" + change.id;
+  const record = (await chrome.storage.local.get(key))[key];
+  if (!record) return;
+  const [item] = await chrome.downloads.search({ id: change.id });
+  await notifyDownloadComplete(item?.filename || record.title, String(change.id));
+});
+chrome.notifications.onClicked.addListener(() => {
+  chrome.tabs.create({ url: chrome.runtime.getURL("history.html") });
+});

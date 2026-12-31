@@ -1,11 +1,14 @@
 import { safeName, sourcePage } from "./catalog.js";
 import { checkMedia } from "./media-headers.js";
 
-export function recordDownload(id, { title, page, mediaType = "video", format }, created = Date.now()) {
-  return chrome.storage.local.set({ ["direct:" + id]: {
+export async function recordDownload(id, { title, page, mediaType = "video", format }, created = Date.now()) {
+  await chrome.storage.local.set({ ["direct:" + id]: {
     id, kind: "direct", created, title: String(title || "").slice(0, 200), mediaType, ...(format && { format }),
     page: sourcePage(page?.url, page?.title)
   } });
+  if (!chrome.downloads?.search || !chrome.notifications) return;
+  const [item] = await chrome.downloads.search({ id });
+  if (item?.state === "complete") await notifyDownloadComplete(item.filename || title, String(id));
 }
 
 export async function downloadFile(options, details) {
@@ -22,12 +25,20 @@ export async function downloadBlob(file, filename, details) {
   const url = URL.createObjectURL(file);
   try {
     const id = await chrome.downloads.download({ url, filename, saveAs: false, conflictAction: "uniquify" });
-    await waitForDownload(id);
     await recordDownload(id, details);
+    await waitForDownload(id);
     return id;
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function notifyDownloadComplete(filename, token = crypto.randomUUID()) {
+  const name = String(filename || "Video").split(/[/\\]/).pop();
+  await chrome.notifications.create("quarry-complete-" + token, {
+    type: "basic", iconUrl: chrome.runtime.getURL("icons/128.png"),
+    title: "Download complete", message: name, contextMessage: "Saved to Downloads"
+  });
 }
 
 async function waitForDownload(id) {

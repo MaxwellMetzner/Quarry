@@ -100,15 +100,13 @@ function render() {
     const meta = [format, item.height && item.height + "p", formatDuration(item.duration),
       item.size ? (item.estimated ? "≈ " : "") + formatBytes(item.size) : ""].filter(Boolean).join(" · ");
     const host = new URL(item.url.startsWith("blob:") ? item.url.slice(5) : item.url, tab.url).hostname;
-    const unavailable = !!item.problem;
     const checking = item.kind === "file" && item.checking;
-    const qualityChosen = group.options.length > 1 && !unavailable && !checking;
+    const qualityChosen = group.options.length > 1 && !item.problem && !checking;
     if (checking) button.textContent = "Checking source…";
-    else if (unavailable) button.textContent = "Source unavailable";
     else if (["stream", "dash", "native"].includes(item.kind) || item.separate) button.textContent = "Use yt-dlp";
     else if (item.kind === "hls") button.textContent = qualityChosen ? "Download with Quarry" : "Open in Quarry";
     else button.textContent = "Download with Chrome";
-    button.disabled = checking || unavailable;
+    button.disabled = checking || !!item.problem;
     button.addEventListener("click", async () => {
       button.disabled = true;
       try { await download(item, qualityChosen); } catch (error) { notify(error.message); }

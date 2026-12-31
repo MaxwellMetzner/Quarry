@@ -230,6 +230,12 @@ def download(request, directory, paused, report):
     caption = request.get("caption")
     if caption and (not isinstance(caption, dict) or not re.fullmatch(r"[\w.-]{1,64}", caption.get("language", ""))):
         raise ValueError("Invalid caption track.")
+    legacy = directory / "VidEO"
+    if legacy.is_dir():
+        for part in legacy.glob("*[" + job_id + "]*"):
+            destination = directory / part.name
+            if not destination.exists():
+                part.replace(destination)
     directory.mkdir(parents=True, exist_ok=True)
     options = {
         "paths": {"home": str(directory)},
@@ -317,7 +323,7 @@ def main():
                 report(**inspect_video(request))
             elif request.get("action") in ("download", "downloadVariant"):
                 threading.Thread(target=listen, daemon=True).start()
-                download(request, Path.home() / "Downloads" / "VidEO", paused, report)
+                download(request, Path.home() / "Downloads", paused, report)
             else:
                 raise ValueError("Unrecognized Quarry request.")
     except Exception as error:

@@ -10,18 +10,19 @@
     <ul>
       <li><strong>Chrome</strong> saves images, direct video files, and complete player blobs to your Chrome downloads folder. No helper is needed.</li>
       <li><strong>Quarry</strong> assembles supported on-demand HLS streams in Chrome and sends the finished video to your Downloads folder. No helper is needed.</li>
-      <li><strong>yt-dlp</strong> handles site extraction, DASH, and streams that need separate audio and video tracks. It saves to <strong>Downloads/VidEO</strong> in your home folder.</li>
+      <li><strong>yt-dlp</strong> handles site extraction, DASH, and streams that need separate audio and video tracks. It saves directly to your <strong>Downloads</strong> folder.</li>
     </ul>
     <p>The button on each video result shows which engine it will use. If Chrome or Quarry can't save a video, try <strong>Find with yt-dlp</strong> after setting up the helper below.</p>
   </section>
   <section aria-labelledby="helper">
-    <h2 id="helper">Set up the optional yt-dlp helper</h2>
+    <h2 id="helper">Set up the yt-dlp helper</h2>
     <div id="windows-setup" hidden>
-      <p><strong>Windows quick setup.</strong> Open PowerShell, change the <samp>Set-Location</samp> path to your Quarry folder (the one containing <samp>native</samp> and <samp>extension</samp>), then paste everything below.
-        It installs Python, FFmpeg, and Deno with winget, refreshes PATH for that window, installs yt-dlp, and registers this extension. Then skip to step 4.</p>
+      <p><strong>Windows quick setup.</strong> Open PowerShell. First run the folder command below and paste the path to the extracted Quarry folder when prompted. That folder is the one containing <samp>native</samp> and <samp>extension</samp>.</p>
+      <code id="powershell-location"></code>
+      <p>Then run this block in the same PowerShell window. It installs Python, FFmpeg, Deno, and yt-dlp, refreshes PATH, and registers this extension.</p>
       <code id="powershell-setup"></code>
     </div>
-    <ol>
+    <details id="manual-setup"><summary>Manual setup for Windows or other operating systems</summary><ol>
       <li>Install <a href="https://www.python.org/downloads/" target="_blank" rel="noopener noreferrer">Python 3.11 or newer</a>.
         Open a new terminal and run <samp id="python-version"></samp>. Confirm it prints the installed version.
         If <samp>py</samp> isn't available on Windows, use <samp>python</samp> in place of <samp>py -3</samp> in every command below.</li>
@@ -34,7 +35,7 @@
         <code id="install"></code></li>
       <li>Fully quit and reopen Chrome so it picks up PATH changes. Return here and select <strong>Test yt-dlp setup</strong>.
         Nothing needs to run in the terminal afterward; Chrome starts the helper when Quarry needs it.</li>
-    </ol>
+    </ol></details>
     <button id="check-helper" class="quiet">Test yt-dlp setup</button>
     <p id="helper-report" role="status"></p>
     <p class="hint">Some sites require extra components. See the <a href="https://github.com/yt-dlp/yt-dlp#dependencies" target="_blank" rel="noopener noreferrer">yt-dlp dependency guide</a>.</p>

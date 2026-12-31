@@ -126,5 +126,6 @@ export async function enrichCandidates(items, signal) {
     item.checking = false;
     item.problem = "This source was not verified. Use yt-dlp or select the source from the player.";
   }
-  return items.filter(item => item.playerId || !children.has(JSON.stringify([item.documentId, item.url])));
+  return items.filter(item => !(item.kind === "file" && item.problem) &&
+    (item.playerId || !children.has(JSON.stringify([item.documentId, item.url]))));
 }

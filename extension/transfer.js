@@ -3,7 +3,7 @@ import { cookieSite, siteCookies } from "./site-cookies.js";
 import { helperSetupError, nativeProgress } from "./helper-results.js";
 import { scanTab } from "./scan.js";
 import { mediaIdentity, readPlaylist, writePart } from "./hls.js";
-import { downloadBlob } from "./downloads.js";
+import { downloadBlob, notifyDownloadComplete } from "./downloads.js";
 import { jobKey, lockKey, stage, clearStage, loadPlan, storePlan, refreshPlan, saveAssembled } from "./sessions.js";
 
 const $ = id => document.getElementById(id);
@@ -40,7 +40,8 @@ function checkpointText() {
 async function finish(filename) {
   await persist({ state: "complete", url: "", variantUrl: null, audioUrls: null, progress: null, filename });
   sessionStorage.removeItem(jobKey(id));
-  status("Saved " + filename);
+  if (job.native) await notifyDownloadComplete(filename, id);
+  status("Saved to Downloads · " + filename.split(/[/\\]/).pop());
   if (job.kind === "hls") {
     try { await clearStage(id); }
     catch { status("Saved " + filename + ". Use Forget in Downloads to clean up temporary parts."); }
@@ -66,7 +67,7 @@ async function initialize() {
   if (job.state === "complete") { status("Saved " + job.filename); return; }
   if (job.kind !== "hls" || job.native) {
     if (job.state === "downloading") await persist({ state: "paused" });
-    status("yt-dlp saves the video in Downloads/VidEO. Downloads can resume when the source supports it."); return;
+    status("yt-dlp saves the video in your Downloads folder. Downloads can resume when the source supports it."); return;
   }
   if (job.total) {
     plan = await loadPlan(id);

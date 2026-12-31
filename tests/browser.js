@@ -114,7 +114,7 @@ async function scanPage(popup) {
 }
 
 async function verifySaved(transfer, filename, expected) {
-  await transfer.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Saved "));
+  await transfer.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Saved to Downloads"));
   const worker = context.serviceWorkers()[0];
   const downloaded = await poll(() => worker.evaluate(async () => {
     const items = await chrome.downloads.search({});
@@ -224,10 +224,13 @@ try {
   const settings = await context.newPage();
   await settings.goto(base + "/settings.html");
   await settings.waitForFunction(() => document.querySelector("#install").textContent.endsWith(chrome.runtime.id));
-  assert.match(await settings.locator("#pip-install").innerText(), /-m pip install -U "yt-dlp\[default,curl-cffi\]"/);
+  assert.match(await settings.locator("#pip-install").textContent(), /-m pip install -U "yt-dlp\[default,curl-cffi\]"/);
   if (await settings.evaluate(async () => (await chrome.runtime.getPlatformInfo()).os === "win")) {
     assert.equal(await settings.locator("#windows-setup").isVisible(), true);
+    const location = await settings.locator("#powershell-location").innerText();
     const setup = await settings.locator("#powershell-setup").innerText();
+    assert.match(location, /Read-Host/);
+    assert.doesNotMatch(setup, /Documents\\Repos|Set-Location/);
     assert.match(setup, /Python\.Python\.3\.13/);
     assert.match(setup, /Gyan\.FFmpeg/);
     assert.match(setup, /DenoLand\.Deno/);
@@ -259,10 +262,7 @@ try {
   assert.match(await summary("Large file"), /0:08.*MB/);
   assert.match(await summary("Fragmented film"), /0:08.*KB/);
   assert.match(await summary("DASH film"), /720p.*0:08.*≈/);
-  const expiredCard = await popup("(()=>{const card=[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent==='Expired video');return {label:card.querySelector('.result-action').textContent,disabled:card.querySelector('.result-action').disabled,text:card.textContent};})()");
-  assert.equal(expiredCard.label, "Source unavailable");
-  assert.equal(expiredCard.disabled, true);
-  assert.match(expiredCard.text, /HTML page, not media/i);
+  assert.equal(await popup("[...document.querySelectorAll('article')].some(a=>a.querySelector('h2').textContent==='Expired video')"), false);
   assert.doesNotMatch(listing, /Deferred film/);
   await popup("document.getElementById('play').click(); true");
   await poll(() => popup("!document.getElementById('play').disabled && document.getElementById('results').innerText.includes('Deferred film')"), "explicit playback discovery");
@@ -285,10 +285,19 @@ try {
   assert.match(listing, /Download with Chrome/);
   assert.match(listing, /Open in Quarry/);
   assert.match(listing, /Use yt-dlp/);
-  assert.equal(await popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent==='Expired video').querySelector('.result-action').disabled"), true);
   assert.equal(await worker.evaluate(async () => (await chrome.downloads.search({})).length), 0);
+  await worker.evaluate(() => {
+    globalThis.quarryNotificationTest = [];
+    chrome.notifications.create = (id, options) => {
+      globalThis.quarryNotificationTest.push({ id, ...options });
+      return Promise.resolve(id);
+    };
+  });
   await click("Blob copy");
   await poll(() => worker.evaluate(async () => (await chrome.downloads.search({state:"complete"})).some(d => d.url.startsWith("blob:"))), "blob download");
+  await poll(() => worker.evaluate(() =>
+    globalThis.quarryNotificationTest.some(n => n.title === "Download complete" && n.contextMessage === "Saved to Downloads")),
+    "download completion notification");
   await click("Large file");
   const history = await context.newPage();
   await history.goto(base + "/history.html");
@@ -534,6 +543,11 @@ try {
   await context.addInitScript(() => {
     if (!location.href.startsWith("chrome-extension://") || location.pathname !== "/transfer.html") return;
     window.testReadCount = 0;
+    window.testNotifications = [];
+    chrome.notifications.create = (id, options) => {
+      window.testNotifications.push({ id, ...options });
+      return Promise.resolve(id);
+    };
     chrome.permissions.request = async () => true;
     Object.defineProperty(chrome, "cookies", { configurable: true, value: { getAll: async () => {
       window.testReadCount++;
@@ -578,7 +592,8 @@ try {
   await poll(async () => (await entry.innerText()).includes("Merging video and audio"), "history merge stage");
   assert.doesNotMatch(await entry.innerText(), /left on this track/);
   await native.evaluate(() => window.testFinish());
-  await native.waitForFunction(() => document.querySelector("#status").textContent === "Saved selected-format.mp4");
+  await native.waitForFunction(() => document.querySelector("#status").textContent === "Saved to Downloads · selected-format.mp4");
+  assert.equal(await native.evaluate(() => window.testNotifications.at(-1).contextMessage), "Saved to Downloads");
   assert.equal(await native.evaluate(() => window.testReadCount), 1);
   const handoff = await native.evaluate(() => window.testNativeRequest);
   assert.equal(handoff.action, "download"); assert.equal(handoff.formatId, "video+audio-es");
