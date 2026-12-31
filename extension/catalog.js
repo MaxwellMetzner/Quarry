@@ -107,7 +107,8 @@ const evidence = { Player: 5, Metadata: 4, Network: 3, Resource: 2, Link: 1 };
 function score(x, preferredLanguage) {
   const preview = /(?:^|[\s/_.-])(preview|teaser|advert|preroll|thumbnail)(?:$|[\s/_.-])/i.test(
     new URL(x.url).pathname + " " + (x.title || ""));
-  return [({ selected: 3, likely: 2, possible: 1 })[x.match] || 0, Number(x.kind !== "stream" && !x.problem),
+  return [({ selected: 3, likely: 2, possible: 1 })[x.match] || 0,
+    Number(x.kind !== "stream" && !x.problem && !x.checking),
     Number(!preview), Number(!!x.playing), Number(x.area >= 320 * 180 || x.source === "Metadata"),
     x.height || 0, Number(!!preferredLanguage && (x.track?.language || x.language) === preferredLanguage),
     x.size || 0, x.area || 0, evidence[x.source] || 0];

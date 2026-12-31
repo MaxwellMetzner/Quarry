@@ -243,7 +243,7 @@ try {
   await page.goto(scannedPage);
   await page.waitForFunction(() => document.querySelector("#local").videoWidth > 0);
   let popup = await toolbar(page, worker);
-  await page.locator('[data-quarry-picker="inspect"]').waitFor({ state: "attached" });
+  assert.equal(await page.locator('[data-quarry-picker="inspect"]').count(), 0, "opening Quarry does not arm the inspector");
   assert.equal(await popup("document.querySelectorAll('#results article').length"), 0);
   assert.ok(!requests.includes("/fragment.m3u8"), "opening the toolbar does not fetch linked manifests");
   await scanPage(popup);
@@ -258,6 +258,10 @@ try {
   assert.match(await summary("Large file"), /0:08.*MB/);
   assert.match(await summary("Fragmented film"), /0:08.*KB/);
   assert.match(await summary("DASH film"), /720p.*0:08.*≈/);
+  const expiredCard = await popup("(()=>{const card=[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent==='Expired video');return {label:card.querySelector('.result-action').textContent,disabled:card.querySelector('.result-action').disabled,text:card.textContent};})()");
+  assert.equal(expiredCard.label, "Source unavailable");
+  assert.equal(expiredCard.disabled, true);
+  assert.match(expiredCard.text, /HTML page, not media/i);
   assert.doesNotMatch(listing, /Deferred film/);
   await popup("document.getElementById('play').click(); true");
   await poll(() => popup("!document.getElementById('play').disabled && document.getElementById('results').innerText.includes('Deferred film')"), "explicit playback discovery");
@@ -280,8 +284,7 @@ try {
   assert.match(listing, /Download with Chrome/);
   assert.match(listing, /Open in Quarry/);
   assert.match(listing, /Use yt-dlp/);
-  await click("Expired video");
-  await poll(() => popup("document.querySelector('#notice').textContent.includes('returned an HTML page')"), "HTML source refused");
+  assert.equal(await popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent==='Expired video').querySelector('.result-action').disabled"), true);
   assert.equal(await worker.evaluate(async () => (await chrome.downloads.search({})).length), 0);
   await click("Blob copy");
   await poll(() => worker.evaluate(async () => (await chrome.downloads.search({state:"complete"})).some(d => d.url.startsWith("blob:"))), "blob download");
@@ -392,7 +395,9 @@ try {
   await popup("document.getElementById('extractor').click();true");
   await poll(() => popup("document.getElementById('notice').textContent.includes(\"picked player's source\")"), "lookup resolves selected media");
   assert.deepEqual(await worker.evaluate(() => globalThis.lookupTest.urls), [players.url(), origin + "/film.mp4?high"]);
+  const beforeQualityChange = await popup("[...document.querySelectorAll('#results article h2')].map(h=>h.textContent)");
   await choose("My film", "360p");
+  assert.deepEqual(await popup("[...document.querySelectorAll('#results article h2')].map(h=>h.textContent)"), beforeQualityChange);
   await click("My film");
   await poll(() => worker.evaluate(async () => (await chrome.downloads.search({})).some(d => d.url.endsWith("film.mp4?low"))), "chosen direct quality");
   await popup("document.getElementById('play').click();true");

@@ -75,7 +75,7 @@ function render() {
   const groups = groupCandidates(associateStreams(rankedCandidates(browserItems), pageState.selected, pageState.probe, !scopedResults));
   addHelperFormats(groups, pageState.lookup, hashes, preferences);
   for (const g of groups) g.active = g.options.find(o => optionId(o) === choices.get(g.key)) || g.options[0];
-  groups.sort((a, b) => compareCandidates(a.active, b.active, preferences.audio));
+  groups.sort((a, b) => compareCandidates(a.options[0], b.options[0], preferences.audio));
   const eligible = groups.map(g => g.active).filter(i => i.kind !== "stream" && !i.problem &&
     (!pageState.selected || ["selected", "likely"].includes(i.match)));
   const [best, runner] = eligible;
@@ -100,10 +100,15 @@ function render() {
     const meta = [format, item.height && item.height + "p", formatDuration(item.duration),
       item.size ? (item.estimated ? "≈ " : "") + formatBytes(item.size) : ""].filter(Boolean).join(" · ");
     const host = new URL(item.url.startsWith("blob:") ? item.url.slice(5) : item.url, tab.url).hostname;
-    const qualityChosen = group.options.length > 1 && !item.problem;
-    if (["stream", "dash", "native"].includes(item.kind) || item.separate) button.textContent = "Use yt-dlp";
+    const unavailable = !!item.problem;
+    const checking = item.kind === "file" && item.checking;
+    const qualityChosen = group.options.length > 1 && !unavailable && !checking;
+    if (checking) button.textContent = "Checking source…";
+    else if (unavailable) button.textContent = "Source unavailable";
+    else if (["stream", "dash", "native"].includes(item.kind) || item.separate) button.textContent = "Use yt-dlp";
     else if (item.kind === "hls") button.textContent = qualityChosen ? "Download with Quarry" : "Open in Quarry";
     else button.textContent = "Download with Chrome";
+    button.disabled = checking || unavailable;
     button.addEventListener("click", async () => {
       button.disabled = true;
       try { await download(item, qualityChosen); } catch (error) { notify(error.message); }
@@ -211,7 +216,7 @@ async function scan(selected = null) {
     pageState = { ...result.state, lookup: latest?.lookup };
     showLookup();
     showVideoTools();
-    browserItems = result.items;
+    browserItems = result.items.map(item => item.kind === "file" ? { ...item, checking: true } : item);
     render();
     const items = await enrichCandidates(browserItems, controller.signal);
     if (controller.signal.aborted) return;
@@ -449,9 +454,7 @@ async function showView(next, persist = true, arm = true) {
       }
     }
     idle = !resumeVideo || !pageState.lookup;
-    if (arm && !detached && idle && (images || (!pageState.watch && !pageState.picker))) {
-      await setInspector(true, next);
-    }
+    if (arm && !detached && idle && images) await setInspector(true, "images");
     if (revision !== viewRevision) return;
     showInspectorState();
     $("select-element").disabled = $("rescan").disabled = false;

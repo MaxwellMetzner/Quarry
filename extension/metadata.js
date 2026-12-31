@@ -1,5 +1,5 @@
 import { structuredDuration } from "./catalog.js";
-import { fetchMediaHeaders } from "./media-headers.js";
+import { checkMedia, fetchMediaHeaders } from "./media-headers.js";
 import { readManifestText, readPlaylist } from "./hls.js";
 
 async function contentLength(url, signal) {
@@ -72,15 +72,26 @@ export async function enrichCandidates(items, signal) {
     if (!playlists.has(url)) playlists.set(url, readPlaylist(url, signal));
     return playlists.get(url);
   }
-  const queue = items.filter(i => ["hls", "dash"].includes(i.kind)).slice(0, 6).concat(
-    items.filter(i => i.kind === "file" && (!i.duration || !i.size)).slice(0, 12));
+  const files = items.filter(i => i.kind === "file").slice(0, 24);
+  for (const item of items.filter(i => i.kind === "file")) item.checking = true;
+  const queue = items.filter(i => ["hls", "dash"].includes(i.kind)).slice(0, 6).concat(files);
   async function work() {
     while (queue.length && !signal.aborted) {
       const item = queue.shift();
       if (item.kind === "file") {
+        const result = await checkMedia(item.url, "video");
+        item.checking = false;
+        if (result.error) {
+          item.problem = result.error;
+          continue;
+        }
+        item.verified = true;
+        item.extension = result.extension;
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(2500)]);
-        await Promise.allSettled([!item.size && contentLength(item.url, timeout).then(n => { if (n) item.size = n; }),
-          !item.duration && playerMetadata(item, timeout)]);
+        await Promise.allSettled([
+          !item.size && contentLength(item.url, timeout).then(n => { if (n) item.size = n; }),
+          !item.duration && playerMetadata(item, timeout)
+        ]);
         continue;
       }
       try {
@@ -111,5 +122,9 @@ export async function enrichCandidates(items, signal) {
     }
   }
   await Promise.all([work(), work(), work(), work()]);
+  for (const item of items.filter(i => i.kind === "file" && i.checking)) {
+    item.checking = false;
+    item.problem = "This source was not verified. Use yt-dlp or select the source from the player.";
+  }
   return items.filter(item => item.playerId || !children.has(JSON.stringify([item.documentId, item.url])));
 }
