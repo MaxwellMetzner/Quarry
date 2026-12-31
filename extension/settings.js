@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const { os } = await chrome.runtime.getPlatformInfo();
 const python = os === "win" ? "py -3" : "python3";
 $("python-version").textContent = python + " --version";
-$("pip-install").textContent = python + " -m pip install -U yt-dlp";
+$("pip-install").textContent = python + ' -m pip install -U "yt-dlp[default,curl-cffi]"';
 $("install").textContent = python + " native/install.py " + chrome.runtime.id;
 if (os === "win") {
   const winget = "--accept-package-agreements --accept-source-agreements";
@@ -13,7 +13,7 @@ if (os === "win") {
     "winget install -e --id Gyan.FFmpeg " + winget,
     "winget install -e --id DenoLand.Deno " + winget,
     '$env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + [Environment]::GetEnvironmentVariable("Path", "Machine")',
-    'py -3 -m pip install -U "yt-dlp[default]"',
+    'py -3 -m pip install -U "yt-dlp[default,curl-cffi]"',
     'Set-Location "$HOME\\Documents\\Repos\\Quarry"',
     "py -3 native\\install.py " + chrome.runtime.id,
   ].join("\n");

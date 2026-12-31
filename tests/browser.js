@@ -181,7 +181,8 @@ try {
         '<div data-player aria-label="My film"><video aria-label="My film" preload="none" height="100">' +
         '<source src="/film.mp4?high" res="720"><source src="/film.mp4?low" res="360"></video>' +
         '<button id="target" aria-label="Play video" onclick="window.chosenPlayed=true;fetch(&quot;/opaque?chosen&quot;)">Play video</button></div>' +
-        '<a href="/qualities.m3u8">Stream qualities</a>';
+        '<a href="/qualities.m3u8">Stream qualities</a><script>window.inlinePlayerConfig={"videoUrl":"' +
+        origin.replaceAll("/", "\\/") + '\\/qualities.m3u8?inline=1"};</script>';
     } else if (name === "/qualities.m3u8") {
       mime = "application/vnd.apple.mpegurl";
       body = master + "?token=renewed\n#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=160x90\nfragment.m3u8";
@@ -223,7 +224,7 @@ try {
   const settings = await context.newPage();
   await settings.goto(base + "/settings.html");
   await settings.waitForFunction(() => document.querySelector("#install").textContent.endsWith(chrome.runtime.id));
-  assert.match(await settings.locator("#pip-install").innerText(), /-m pip install -U yt-dlp/);
+  assert.match(await settings.locator("#pip-install").innerText(), /-m pip install -U "yt-dlp\[default,curl-cffi\]"/);
   if (await settings.evaluate(async () => (await chrome.runtime.getPlatformInfo()).os === "win")) {
     assert.equal(await settings.locator("#windows-setup").isVisible(), true);
     const setup = await settings.locator("#powershell-setup").innerText();
@@ -370,6 +371,7 @@ try {
       JSON.stringify(quality) + "));s.dispatchEvent(new Event('change'));})()");
   }
   await scanPlayers();
+  assert.match(await popup("document.getElementById('results').textContent"), /Pick a player[\s\S]*Player config/);
   await popup("document.getElementById('pick').click();true");
   await poll(async () => (await state())?.picker && await popupClosed(), "picker activated");
   await players.bringToFront();

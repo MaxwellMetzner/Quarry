@@ -45,6 +45,15 @@ export async function scanFrame(since, probeBlobs = true, playerId = null) {
         width: Number(meta("og:video:width")) || 0, height: Number(meta("og:video:height")) || 0,
         duration: Number(meta("video:duration") || meta("og:video:duration")) || 0 });
     }
+    const players = vidEoPlayers.roots().flatMap(root => [...root.querySelectorAll("video")]);
+    const playerId = players.length === 1 ? vidEoPlayers.id(players[0]) : undefined;
+    for (const script of document.scripts) {
+      if (!script.textContent || script.textContent.length > 1000000) continue;
+      const text = script.textContent.replace(/\\\//g, "/").replace(/\\u0026/gi, "&").replace(/\\u003d/gi, "=");
+      for (const match of text.matchAll(/https?:\/\/[^"'\\\s<>]+?\.(?:m3u8|mpd)(?:\?[^"'\\\s<>]*)?/gi)) {
+        add(match[0], "Player config", { title: baseTitle, playerId, trustedVideo: true });
+      }
+    }
     function inspect(value, depth = 0) {
       if (!value || typeof value !== "object" || depth > 20 || rows.length >= 500) return;
       if ([value["@type"]].flat().some(t => typeof t === "string" && /(?:^|\/)VideoObject$/i.test(t))) {

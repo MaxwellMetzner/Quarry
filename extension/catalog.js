@@ -102,7 +102,7 @@ export function responseCandidate(details) {
   return { url: details.url, mime, kind, size, source: "Network" };
 }
 
-const evidence = { Player: 5, Metadata: 4, Network: 3, Resource: 2, Link: 1 };
+const evidence = { Player: 5, "Player config": 4, Metadata: 4, Network: 3, Resource: 2, Link: 1 };
 
 function score(x, preferredLanguage) {
   const preview = /(?:^|[\s/_.-])(preview|teaser|advert|preroll|thumbnail)(?:$|[\s/_.-])/i.test(
