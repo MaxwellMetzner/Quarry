@@ -35,7 +35,7 @@ export function startPicker(settings, css) {
   const quality = element("select", label); quality.className = "video-source";
   quality.setAttribute("aria-label", "Video source");
   const actions = element("div", body); actions.className = "action-row";
-  const save = element("button", actions, "Download"), more = element("button", actions, "Download options");
+  const save = element("button", actions, "Download with Chrome"), more = element("button", actions, "Download options");
   const status = element("p", body); status.className = "video-status"; status.setAttribute("role", "status");
   document.documentElement.append(overlay);
   let pinned, sourceObserver, revision = 0, sources = [], saving = false;

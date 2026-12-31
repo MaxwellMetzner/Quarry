@@ -22,7 +22,7 @@ summary { cursor: pointer; }
 .popup footer {
   position: sticky; bottom: 0; padding: 9px 16px; background: var(--paper); border-top: 1px solid var(--border);
 }
-.popup footer a { margin-inline-start: auto; }
+.popup footer nav { margin-inline-start: auto; }
 .media-toolbar {
   position: sticky; top: 0; z-index: 2;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -71,13 +71,11 @@ summary { cursor: pointer; }
 .scan-setting, .player-tools { margin-top: 8px; }
 .scan-status { color: var(--muted); margin: 8px 0; font-size: 13px; }
 .scan-notice { padding: 8px 10px; margin-top: 9px; font-size: 13px; overflow-wrap: anywhere; }
-.player-tools summary, #helper-settings summary { width: fit-content; }
+.player-tools summary { width: fit-content; }
 .scan-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .scan-actions button { font-size: 12px; padding: 4px 7px; }
 #selection { margin-top: 6px; overflow-wrap: anywhere; }
-#helper-settings { margin-top: 10px; color: var(--muted); font-size: 12px; }
-#check-helper { margin: 6px 0; }
-#setup code { display: block; overflow-wrap: anywhere; user-select: all; }
+#setup:not([hidden]) { display: inline-block; margin-top: 10px; }
 
 .transfer { max-width: 620px; margin: 8vh auto; padding: 0 15px; }
 .transfer main { margin-top: 18px; padding: 24px; }
@@ -85,6 +83,10 @@ summary { cursor: pointer; }
 .transfer p, .transfer label, .transfer progress { margin-bottom: 14px; }
 .transfer label { display: grid; gap: 5px; }
 .transfer code { padding: 8px; background: var(--paper); border: 1px solid var(--border); border-radius: var(--control-radius); margin-bottom: 10px; }
+.settings section + section { margin-top: 24px; }
+.settings li { margin-bottom: 8px; }
+.settings code { display: block; margin: 8px 0; overflow-wrap: anywhere; user-select: all; }
+.settings #helper-report { margin-top: 8px; overflow-wrap: anywhere; }
 .transfer .controls { justify-content: flex-start; flex-wrap: wrap; }
 .transfer #status { margin: 8px 0 12px; color: var(--muted); }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .055em; text-transform: uppercase; }

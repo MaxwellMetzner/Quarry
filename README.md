@@ -24,7 +24,7 @@ On a new page, opening Quarry readies the element picker for your remembered med
 
 ## Choose a player
 
-In **Videos**, choose **Select element**, hover over a player, then click to pin its details on the page. The panel shows the player’s available resolution, duration, and declared sources. Choose a file and **Download** to save it directly, or **Download options** to open that player’s toolbar results for stream qualities and yt-dlp. Embedded players work in their own frames.
+In **Videos**, choose **Select element**, hover over a player, then click to pin its details on the page. The panel shows the player’s available resolution, duration, and declared sources. Choose a file and **Download with Chrome** to save it directly, or **Download options** to open that player’s toolbar results for stream qualities and yt-dlp. Embedded players work in their own frames.
 
 Open **Player tools** for the quick picker and playback controls. **Play & scan** tries one visible play control or video in an accessible frame and scans again. Some sites require you to press Play on the page yourself.
 
@@ -36,9 +36,11 @@ Open **Player tools** for the quick picker and playback controls. **Play & scan*
 
 | Source | Download flow | What survives an interruption |
 | --- | --- | --- |
-| Direct video or complete blob | Select **Download**. Chrome handles the transfer. | Open **Downloads** in Quarry for progress, pause, resume, and the saved file. Resume availability depends on Chrome, the server, and whether the original blob still exists. |
-| HLS video on demand | Choose the quality and select **Download**. A standalone playlist opens a transfer preview with **Open stream**. Once all parts are ready, select **Save file…**. | Each finished part is committed to Chrome's origin-private file system before Quarry advances its checkpoint. Reopen the transfer from **Downloads** after closing its tab or restarting Chrome. |
-| DASH, separate audio and video, or an unresolved player | Select **Find with yt-dlp** for a metadata lookup in the toolbar. Choose a yt-dlp format from the quality menu and select **Download**. **Use yt-dlp** also starts a helper download from a stream row. | The helper runs extraction again for the original URL and reuses the job ID and partial files. A stable video page can supply fresh media URLs. Resume depends on the server and the selected format remaining available. |
+| Direct video or complete blob | Select **Download with Chrome**. Chrome handles the transfer. | Open **Downloads** in Quarry for progress, pause, resume, and the saved file. Resume availability depends on Chrome, the server, and whether the original blob still exists. |
+| HLS video on demand | Choose the quality and select **Download with Quarry**. A standalone playlist opens a transfer preview with **Open in Quarry**. Once all parts are ready, select **Save file…**. | Each finished part is committed to Chrome's origin-private file system before Quarry advances its checkpoint. Reopen the transfer from **Downloads** after closing its tab or restarting Chrome. |
+| DASH, separate audio and video, or an unresolved player | Select **Find with yt-dlp** for a metadata lookup in the toolbar. Choose a yt-dlp format from the quality menu and select **Use yt-dlp**. **Use yt-dlp** also starts a helper download from a stream row. | The helper runs extraction again for the original URL and reuses the job ID and partial files. A stable video page can supply fresh media URLs. Resume depends on the server and the selected format remaining available. |
+
+**Settings** explains which engine handles each source and where files go. For direct saves, Quarry checks the beginning of the media response before handing the URL to Chrome. If the server returns a sign-in page, an expired link, or unrecognized content, Quarry reports the problem instead of starting the download. Play the video and scan again, choose a different source, or try **Find with yt-dlp**.
 
 The compact results show resolution, running time, and file size when available. A time such as **1:04:30** is one hour, four minutes, and thirty seconds. **≈** marks an estimate. Expand a row's format line to see the source and unavailable fields. A yt-dlp lookup and a quality preview create no download history entry. When an actual download starts, **Downloads** records the transfer engine, progress, and a link to the page scanned, including its query and fragment. Older entries may lack that link.
 
@@ -52,14 +54,12 @@ HLS transfers run in a dedicated tab, so closing the toolbar popup is fine. Clos
 
 ## Optional site extractor
 
-Use Python 3.11 or newer. In the project folder, run the following commands with the same Python interpreter, replacing the placeholder with Quarry's ID from `chrome://extensions`. The transfer page also shows the registration command when the helper is missing.
+1. Install [Python 3.11 or newer](https://www.python.org/downloads/). In a new terminal, check `py -3 --version` on Windows or `python3 --version` on macOS and Linux.
+2. Install [FFmpeg](https://ffmpeg.org/download.html) and put its executables on your PATH. On Windows, add the extracted `bin` folder to your user `Path` in **Edit environment variables for your account**. Open a new terminal and check `ffmpeg -version` and `ffprobe -version`.
+3. In that terminal, switch to the Quarry project folder, which contains `native` and `extension`. Open **Settings** in Quarry for the two ready-to-copy commands: one installs yt-dlp and the other registers the local helper with your specific extension ID. On Windows, the commands are `py -3 -m pip install -U yt-dlp` and `py -3 native/install.py YOUR_EXTENSION_ID`. On macOS and Linux, use `python3` instead of `py -3`.
+4. Fully quit and reopen Chrome so it picks up PATH changes. In Quarry, open **Settings → Test yt-dlp setup** to verify the connection. Chrome starts the helper automatically; don't leave a terminal running.
 
-~~~sh
-python -m pip install -U yt-dlp
-python native/install.py YOUR_EXTENSION_ID
-~~~
-
-Install the FFmpeg and ffprobe executables on your PATH for separate audio and video tracks. Some sites need additional yt-dlp dependencies, including a supported JavaScript runtime. The local helper uses yt-dlp's format selection, downloads one video per job, and writes under your home folder's **Downloads/VidEO** to preserve its existing resumable jobs. A job ID in the filename keeps independent transfers separate. [yt-dlp dependencies](https://github.com/yt-dlp/yt-dlp#dependencies)
+Some sites need additional [yt-dlp dependencies](https://github.com/yt-dlp/yt-dlp#dependencies), including a supported JavaScript runtime. The helper downloads one video per job and saves under your home folder's **Downloads/VidEO** to preserve resumable jobs. A job ID in the filename keeps independent transfers separate.
 
 The installer copies the adapter to a per-user directory and registers it for the supplied extension ID. It supports Google Chrome on Windows, macOS, and Linux. Keep the Python environment used for installation. Rerun the installer after changing interpreters, moving the unpacked extension, or updating the adapter. [Chrome native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
 
@@ -70,7 +70,7 @@ The installer copies the adapter to a per-user directory and registers it for th
 - When browser and helper sources identify the same video, their formats share a quality menu. Choose a format and select **Download**. yt-dlp options show estimated or reported size when available and identify video that needs a separate audio track. Ambiguous results have their own row.
 - Select a yt-dlp option for **Audio** and **Captions** when tracks are available. Quarry remembers the chosen languages. The helper downloads the selected audio and saves captions alongside the video. Authored and automatic captions are labeled separately.
 - The transfer tab and **Downloads** show video download, audio download, and merge stages. Speed and ETA apply to the current track when yt-dlp supplies them.
-- Open **yt-dlp setup → Test yt-dlp setup** to check helper registration, the installed yt-dlp version, FFmpeg, and ffprobe. Rerun the installer above to update an existing adapter.
+- Open **Settings → Test yt-dlp setup** to check helper registration, the installed yt-dlp version, FFmpeg, and ffprobe. Rerun the installer above to update an existing adapter.
 
 ### Signed-in videos
 

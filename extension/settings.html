@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings · Quarry</title><link rel="stylesheet" href="ui.css"></head>
+<body class="transfer settings">
+<header><span class="brand"><i aria-hidden="true"></i>Quarry</span><a href="history.html">Downloads</a></header>
+<main class="surface">
+  <h1>Settings</h1>
+  <section aria-labelledby="engines">
+    <h2 id="engines">Which downloader will be used?</h2>
+    <ul>
+      <li><strong>Chrome</strong> saves images, direct video files, and complete player blobs to your Chrome downloads folder. No helper is needed.</li>
+      <li><strong>Quarry</strong> assembles supported on-demand HLS streams in Chrome. You choose where to save the finished video. No helper is needed.</li>
+      <li><strong>yt-dlp</strong> handles site extraction, DASH, and streams that need separate audio and video tracks. It saves to <strong>Downloads/VidEO</strong> in your home folder.</li>
+    </ul>
+    <p>The button on each video result shows which engine it will use. If Chrome or Quarry can't save a video, try <strong>Find with yt-dlp</strong> after setting up the helper below.</p>
+  </section>
+  <section aria-labelledby="helper">
+    <h2 id="helper">Set up the optional yt-dlp helper</h2>
+    <ol>
+      <li>Install <a href="https://www.python.org/downloads/" target="_blank" rel="noopener noreferrer">Python 3.11 or newer</a>.
+        Open a new terminal and run <samp id="python-version"></samp>. Confirm it prints the installed version.
+        If <samp>py</samp> isn't available on Windows, use <samp>python</samp> in place of <samp>py -3</samp> in every command below.</li>
+      <li>Install FFmpeg using the <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">FFmpeg download page</a>.
+        Put the folder containing both executables on your PATH. On Windows this is usually the extracted <samp>bin</samp> folder; add it under <strong>Edit environment variables for your account → Path</strong>.
+        Open a new terminal and run <samp>ffmpeg -version</samp> and <samp>ffprobe -version</samp>.</li>
+      <li>In that terminal, switch to the Quarry project folder (the one containing <samp>native</samp> and <samp>extension</samp>).
+        Install yt-dlp, then register this extension. The second command already includes your extension ID.
+        <code id="pip-install"></code>
+        <code id="install"></code></li>
+      <li>Fully quit and reopen Chrome so it picks up PATH changes. Return here and select <strong>Test yt-dlp setup</strong>.
+        Nothing needs to run in the terminal afterward; Chrome starts the helper when Quarry needs it.</li>
+    </ol>
+    <button id="check-helper" class="quiet">Test yt-dlp setup</button>
+    <p id="helper-report" role="status"></p>
+    <p class="hint">Some sites require extra components. See the <a href="https://github.com/yt-dlp/yt-dlp#dependencies" target="_blank" rel="noopener noreferrer">yt-dlp dependency guide</a>.</p>
+  </section>
+</main>
+<script type="module" src="settings.js"></script></body></html>

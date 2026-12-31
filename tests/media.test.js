@@ -4,8 +4,43 @@ import { associateStreams, formatDuration, groupCandidates, recommendationReason
 import { cookieSite } from "../extension/site-cookies.js";
 import { addHelperFormats, indexSources, preferredCaption } from "../extension/helper-results.js";
 import { parsePlaylist, sameLayout, writePart } from "../extension/hls.js";
+import { downloadFile } from "../extension/downloads.js";
 
 const base = "https://example.test/path/master.m3u8?token=original";
+test("do not hand an HTML response to Chrome even when the URL or MIME claims media", async t => {
+  const download = t.mock.fn(async () => 42);
+  const record = t.mock.fn(async () => {});
+  globalThis.chrome = { downloads: { download }, storage: { local: { set: record } } };
+  t.after(() => { delete globalThis.chrome; });
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(
+    "\uFEFF \n<!-- server error -->\n<html>Sign in to continue</html>", { headers: { "Content-Type": "video/mp4" } }
+  ));
+  await assert.rejects(downloadFile({ url: "https://cdn.test/video.mp4" }, {}), /HTML page/i);
+  fetch.mock.mockImplementation(async () => new Response("<html>Sign in</html>", { headers: { "Content-Type": "text/html" } }));
+  await assert.rejects(downloadFile({ url: "https://cdn.test/photo.png" }, { mediaType: "image" }), /HTML page/i);
+  assert.equal(download.mock.callCount(), 0);
+  assert.equal(record.mock.callCount(), 0);
+});
+
+test("start the original signed URL when a generic binary response starts with media bytes", async t => {
+  const download = t.mock.fn(async () => 42);
+  globalThis.chrome = { downloads: { download }, storage: { local: { set: async () => {} } } };
+  t.after(() => { delete globalThis.chrome; });
+  const cancel = t.mock.fn();
+  const url = "https://cdn.test/opaque?sig=a%2Fb";
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]));
+      controller.enqueue(new Uint8Array(512));
+    },
+    cancel
+  }), { headers: { "Content-Type": "application/octet-stream" } }));
+  assert.equal(await downloadFile({ url }, {}), 42);
+  assert.equal(fetch.mock.calls[0].arguments[0], url);
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(download.mock.calls[0].arguments[0].url, url);
+});
+
 test("group formats with the same video's browser sources and retain ambiguous players", async () => {
   const rows = [360, 720].map(h => ({ url: "https://cdn.test/" + h + ".mp4", kind: "file", documentId: "d", height: h }));
   const hashes = new Map();

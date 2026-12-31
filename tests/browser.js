@@ -170,6 +170,7 @@ try {
       mime = "text/html";
       body = '<title>Fixture film</title><video src="/film.mp4" aria-label="Feature film" controls></video>' +
         '<video id="local" aria-label="Blob copy" controls></video><video id="mse" aria-label="Streaming player"></video>' +
+        '<a href="/login.mp4">Expired video</a>' +
         '<a href="/large.mp4">Large file</a><a href="/master.m3u8' + (expired ? '?token=renewed' : '') + '">HLS film</a><a href="/fragment.m3u8">Fragmented film</a>' +
         '<a href="/film.mpd">DASH film</a><button aria-label="Play video" id="deferred">Play video</button><script>' +
         'deferred.onclick=()=>{const v=document.createElement("video");v.title="Deferred film";v.src="/late.mp4";document.body.append(v);deferred.remove()};' +
@@ -199,6 +200,10 @@ try {
       if (expired && token === "original") { res.writeHead(403).end(); return; }
       mime = "video/mp2t"; body = Buffer.from(segments[Number(name[5])]); await delay(350);
       if (token === "different-content") body[8] ^= 255;
+    } else if (name === "/login.mp4") {
+      res.writeHead(302, { Location: "/signin" }).end(); return;
+    } else if (name === "/signin") {
+      mime = "text/html"; body = "<!doctype html><title>Sign in</title>";
     } else if (name === "/large.mp4") body = large;
     else if (name === "/combined.mp4") body = fragmented;
     else if (["/film.mp4", "/late.mp4", "/opaque"].includes(name)) body = film;
@@ -217,6 +222,16 @@ try {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = "http://127.0.0.1:" + server.address().port;
   let { worker, base } = await launch();
+  const settings = await context.newPage();
+  await settings.goto(base + "/settings.html");
+  await settings.waitForFunction(() => document.querySelector("#install").textContent.endsWith(chrome.runtime.id));
+  assert.match(await settings.locator("#pip-install").innerText(), /-m pip install -U yt-dlp/);
+  await settings.evaluate(() => {
+    chrome.runtime.sendNativeMessage = async () => ({ type: "setup", ytDlp: "fixture-version", ffmpeg: false, ffprobe: true });
+  });
+  await settings.getByRole("button", { name: "Test yt-dlp setup" }).click();
+  await settings.waitForFunction(() => /fixture-version.*Install FFmpeg.*ffprobe available/.test(document.querySelector("#helper-report").textContent));
+  await settings.close();
   const page = context.pages()[0];
   const scannedPage = origin + "/?watch=fixture#feature";
   await page.goto(scannedPage);
@@ -250,15 +265,18 @@ try {
   await poll(() => worker.evaluate(async () => Object.values(await chrome.storage.session.get(null)).some(s => s.lookup?.status === "done")), "worker completed lookup");
   popup = await toolbar(page, worker);
   await poll(() => popup("document.getElementById('results').innerText.includes('Helper result')"), "saved lookup after reopening");
-  await popup("chrome.runtime.sendNativeMessage=async()=>({type:'setup',ytDlp:'fixture-version',ffmpeg:false,ffprobe:true});document.getElementById('check-helper').click();true");
-  await poll(() => popup("document.getElementById('helper-report').textContent.includes('Install FFmpeg')"), "targeted FFmpeg setup fix");
-  assert.match(await popup("document.getElementById('helper-report').textContent"), /fixture-version.*ffprobe available/);
   assert.match(await summary("Helper result"), /1080p.*1:00:04.*≈/);
   await scanPage(popup);
   await poll(() => popup("document.getElementById('results').innerText.includes('Blob copy')"), "explicit scan alongside a saved lookup");
   assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(k => k.startsWith("job:")).length), 0);
   const click = name => popup("[...document.querySelectorAll('article')].find(a=>a.querySelector('h2').textContent===" +
     JSON.stringify(name) + ").querySelector('button').click(); true");
+  assert.match(listing, /Download with Chrome/);
+  assert.match(listing, /Open in Quarry/);
+  assert.match(listing, /Use yt-dlp/);
+  await click("Expired video");
+  await poll(() => popup("document.querySelector('#notice').textContent.includes('returned an HTML page')"), "HTML source refused");
+  assert.equal(await worker.evaluate(async () => (await chrome.downloads.search({})).length), 0);
   await click("Blob copy");
   await poll(() => worker.evaluate(async () => (await chrome.downloads.search({state:"complete"})).some(d => d.url.startsWith("blob:"))), "blob download");
   await click("Large file");
@@ -417,7 +435,7 @@ try {
   const low = origin.replace("127.0.0.1", "localhost") + "/film.mp4?low";
   assert.match(await selector.innerText(), /720p/);
   await selector.selectOption(low);
-  await panel.getByRole("button", { name: "Download", exact: true }).click();
+  await panel.getByRole("button", { name: "Download with Chrome", exact: true }).click();
   await poll(async () => (await panel.getByRole("status").innerText()).includes("Download started"), "on-page video download");
   assert.equal(await worker.evaluate(async url => {
     const [download] = await chrome.downloads.search({ url });

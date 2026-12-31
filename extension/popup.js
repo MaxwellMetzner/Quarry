@@ -1,6 +1,7 @@
 import { associateStreams, compareCandidates, fileExtension, formatBytes, formatDuration, groupCandidates, rankedCandidates, recommendationReason, videoFilename, sourcePage } from "./catalog.js";
 import { addHelperFormats, helperSetupError, indexSources, preferredCaption } from "./helper-results.js";
 import { saveBlob } from "./discovery.js";
+import { checkMedia } from "./media-headers.js";
 import { enrichCandidates } from "./metadata.js";
 import { cookieSite, siteCookies } from "./site-cookies.js";
 import { scanTab } from "./scan.js";
@@ -55,15 +56,17 @@ async function download(item, qualityChosen) {
   const ext = fileExtension(item);
   const filename = videoFilename(item, title);
   if (item.kind === "blob") {
+    const target = { tabId: tab.id, documentIds: [item.documentId] };
+    const [probe] = await chrome.scripting.executeScript({ target, func: checkMedia, args: [item.url, "video"] });
+    if (!probe?.result || probe.result.error) throw new Error(probe?.result?.error || "The player changed. Scan again.");
     await chrome.storage.session.set({ ["blob:" + item.url]: { time: Date.now(), title, page: sourcePage(tab.url, tab.title) } });
-    await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [item.documentId] },
-      func: saveBlob, args: [item.url, filename] });
-    notify("Download requested from the player.");
+    await chrome.scripting.executeScript({ target, func: saveBlob, args: [item.url, filename] });
+    notify("Chrome download requested from the player.");
   } else {
     const reply = await chrome.runtime.sendMessage({ action: "direct", url: item.url, filename: ext ? filename : "", title,
       page: sourcePage(tab.url, tab.title) });
     if (!reply?.ok) throw new Error(reply?.message || "Chrome could not start the download.");
-    notify("Download started. Open Downloads below for progress and pause controls.");
+    notify("Chrome download started. Open Downloads below for progress and pause controls.");
   }
 }
 
@@ -97,8 +100,9 @@ function render() {
       item.size ? (item.estimated ? "≈ " : "") + formatBytes(item.size) : ""].filter(Boolean).join(" · ");
     const host = new URL(item.url.startsWith("blob:") ? item.url.slice(5) : item.url, tab.url).hostname;
     const qualityChosen = group.options.length > 1 && !item.problem;
-    if (!qualityChosen && (item.kind === "stream" || item.kind === "dash")) button.textContent = "Use yt-dlp";
-    else if (!qualityChosen && item.kind === "hls") button.textContent = "Open stream";
+    if (["stream", "dash", "native"].includes(item.kind) || item.separate) button.textContent = "Use yt-dlp";
+    else if (item.kind === "hls") button.textContent = qualityChosen ? "Download with Quarry" : "Open in Quarry";
+    else button.textContent = "Download with Chrome";
     button.addEventListener("click", async () => {
       button.disabled = true;
       try { await download(item, qualityChosen); } catch (error) { notify(error.message); }
@@ -370,28 +374,6 @@ async function inspectSite(authenticated = false) {
 }
 $("extractor").onclick = () => inspectSite();
 $("cookie-retry").onclick = () => inspectSite(true);
-$("check-helper").onclick = async () => {
-  $("check-helper").disabled = true;
-  const report = $("helper-report");
-  report.textContent = "Contacting the local helper…";
-  try {
-    const result = await chrome.runtime.sendNativeMessage("org.video.downloader", { action: "setup" });
-    if (result?.type !== "setup") {
-      report.textContent = "The registered helper uses an older protocol. Rerun the registration command below.";
-      $("setup").hidden = false;
-      return;
-    }
-    const lines = ["Helper connected", result.ytDlp ? "yt-dlp " + result.ytDlp : "Install yt-dlp in the helper's Python environment."];
-    lines.push(result.ffmpeg ? "FFmpeg available" : "Install FFmpeg on PATH for merging tracks.");
-    lines.push(result.ffprobe ? "ffprobe available" : "Install ffprobe on PATH for media inspection.");
-    report.textContent = lines.join(" · ");
-    $("setup").hidden = !!result.ytDlp;
-  } catch (error) {
-    report.textContent = helperSetupError(error.message) ? "Install or register the local helper using the commands below." : error.message;
-    $("setup").hidden = false;
-  } finally { $("check-helper").disabled = false; }
-};
-$("install").textContent = "python native/install.py " + chrome.runtime.id;
 window.addEventListener("pagehide", () => { scanning?.abort(); resetImageScan(); });
 if (detached) {
   document.body.classList.add("detached");

@@ -1,6 +1,6 @@
 import { formatBytes, safeName, sourceLink } from "./catalog.js";
 import { cookieSite, siteCookies } from "./site-cookies.js";
-import { nativeProgress } from "./helper-results.js";
+import { helperSetupError, nativeProgress } from "./helper-results.js";
 import { scanTab } from "./scan.js";
 import { mediaIdentity, readPlaylist, writePart } from "./hls.js";
 import { jobKey, lockKey, stage, clearStage, loadPlan, storePlan, refreshPlan, saveAssembled } from "./sessions.js";
@@ -181,9 +181,8 @@ async function nativeDownload(authenticated = false) {
     else { await persist({ state: "paused" }); status("Paused. The helper retained partial files."); }
   } catch (error) {
     await writes;
-    const missing = /native messaging host|native host|access to the specified native/i.test(error.message);
     if (job.state !== "new") await persist({ state: "paused" });
-    $("setup").hidden = !missing;
+    $("setup").hidden = !helperSetupError(error.message);
     status(job.variantUrl && /unrecognized/i.test(error.message) ? "Update the local Quarry helper to download this quality." : error.message);
   } finally { port?.disconnect(); port = null; busy = false; controls(); }
 }
@@ -229,7 +228,6 @@ async function recover() {
 }
 $("recover").onclick = recover;
 
-$("install").textContent = "python native/install.py " + chrome.runtime.id;
 $("refresh-form").onsubmit = async event => {
   event.preventDefault();
   if (busy || !plan) return;
